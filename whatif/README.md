@@ -1,11 +1,8 @@
 # `whatif/` — deterministic portfolio risk analysis
 
-Research-mode tool with **two modes**, both deterministic and needing **no API key**:
+Deterministic research tool:
 
-1. **Edit a completed run** — take a `harness_output.json`, swap / set / drop a
-   security, and see the **before/after** deltas (return, drawdown, loss-cap
-   verdict) — without rerunning the LLM pipeline.
-2. **Analyze a portfolio you supply** — hand it a fresh book (`--portfolio` or
+**Analyze a portfolio you supply** — hand it a fresh book (`--portfolio` or
    `--portfolio-file`) and get a **standalone** risk report.
 
 Standalone, like `viz/` — it reads its inputs as black boxes and never touches
