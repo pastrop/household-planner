@@ -13,11 +13,6 @@ the harness. It reuses the harness's allocation-first, LLM-free eval core
 ## Usage
 
 ```bash
-# --- EDIT a completed run (before/after) ---
-# Swap a holding: what does it do to my risk?
-uv run python whatif/whatif.py harness_output.json --substitute VTI=NVDA -o vti_nvda
-# Pin a weight (others renormalize) / drop a holding; edits compose
-uv run python whatif/whatif.py harness_output.json --set GLD=0.10 --remove VNQ
 
 # --- ANALYZE a portfolio you supply (standalone) ---
 # Inline (fractions, sum ~1.0):
@@ -26,12 +21,6 @@ uv run python whatif/whatif.py --portfolio "SCHD=0.24,VTV=0.20,SPY=0.20,SGOV=0.3
 uv run python whatif/whatif.py --portfolio-file my_book.json
 ```
 
-### Edit mode
-
-Edits apply in order, then the book renormalizes **once** (never silently):
-- `--substitute A=B` — move A's weight to B (added to B if already held; errors if A absent).
-- `--set X=w` — pin X at fraction `w`; the others renormalize to fill `1−w`.
-- `--remove A` — drop A; the rest renormalize.
 
 ### Direct mode — the portfolio file
 
