@@ -1,0 +1,63 @@
+# Security gate for PRs, running on your Claude Pro subscription (no API key).
+# Put at: .github/workflows/claude-security.yml
+# Job id "security" matches the required status check in sandbox.ruleset.json.
+name: claude-security
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - id: scan
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            You are a security reviewer. Review ONLY the changes in this pull request
+            (use `gh pr diff`) for exploitable security vulnerabilities, such as:
+            injection (SQL, command, template), auth/authorization flaws, hardcoded
+            secrets or credentials, insecure deserialization, path traversal, SSRF,
+            XSS, unsafe crypto, and sensitive data exposure.
+
+            Report only issues with a realistic exploit path. Skip style, general
+            code quality, and theoretical issues.
+
+            For each finding, post an inline comment on the exact line with
+            mcp__github_inline_comment__create_inline_comment, prefixed with
+            "[security][HIGH|MEDIUM|LOW]", explaining the risk and the fix.
+            If there are no findings, post one short `gh pr comment` saying so.
+
+            Return findings_count (number of findings you posted) and a one-line summary.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --json-schema '{"type":"object","properties":{"findings_count":{"type":"integer"},"summary":{"type":"string"}},"required":["findings_count","summary"]}'
+
+      - name: Fail on findings
+        env:
+          RESULT: ${{ steps.scan.outputs.structured_output }}
+        run: |
+          if [ -z "$RESULT" ]; then
+            echo "No result from the security scan; failing closed."
+            exit 1
+          fi
+          COUNT=$(echo "$RESULT" | jq -r '.findings_count')
+          echo "Summary: $(echo "$RESULT" | jq -r '.summary')"
+          if [ "$COUNT" != "0" ]; then
+            echo "Claude found $COUNT security issue(s). See PR comments."
+            exit 1
+          fi
