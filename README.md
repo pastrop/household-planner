@@ -12,8 +12,15 @@ limits you set, after tax.
   raises the expected growth after tax while keeping the household, and
   separately its taxable accounts, within your loss limits. It counts the tax
   on every sale and shows each trade in dollars.
-- Cash and bond funds earn today's Treasury yields (from the US Treasury and
-  FRED), not what they paid over the past year.
+- **What cash and bond funds earn.** For a cash or bond fund, the planner
+  estimates the yearly return from today's interest rates, not from what the
+  fund paid out over the past 12 months. The estimate is the Treasury yield
+  for the typical length of the fund's bonds (from the US Treasury), plus the
+  extra that corporate bonds pay over Treasuries for the fund's share of them
+  (from FRED, the St. Louis Fed's data site), minus the fund's yearly fee.
+  Example, 9 Dec 2026:
+  AGG = 4.88% (8.5-year Treasury) + 25% × 1.15% − 0.03% = 5.14%, while its
+  payouts over the past 12 months came to 4.14%.
 
 There are no LLM calls and no API cost. Requests to Yahoo contain only ticker
 symbols.
