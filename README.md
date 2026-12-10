@@ -1,0 +1,63 @@
+# Household planner
+
+Checks all of a household's accounts as one portfolio (taxable, traditional
+IRA and 401(k), Roth, HSA) and suggests trades that keep it within the loss
+limits you set, after tax.
+
+- **`check`** measures what you hold: losses in 2008, 2020 and 2022 (calendar
+  years, and what-if's daily-data check), companies counted through the funds
+  that hold them, the yearly tax on dividends and interest, and each holding's
+  return after tax and inflation.
+- **`plan`** suggests trades across the accounts. A linear program (scipy)
+  raises the expected growth after tax while keeping the household, and
+  separately its taxable accounts, within your loss limits. It counts the tax
+  on every sale and shows each trade in dollars.
+- Cash and bond funds earn today's Treasury yields (from the US Treasury and
+  FRED), not what they paid over the past year.
+
+There are no LLM calls and no API cost. Requests to Yahoo contain only ticker
+symbols.
+
+The full guide is [household/README.md](household/README.md). The design is
+[review/HOUSEHOLD_PLAN.md](review/HOUSEHOLD_PLAN.md).
+
+## Run it
+
+Needs [uv](https://docs.astral.sh/uv/); it installs Python 3.13 and the four
+packages (numpy, pandas, scipy, yfinance).
+
+```bash
+uv sync
+uv run python -m household template household/private/household.json   # a file to fill in
+uv run python -m household check household/private/household.json
+uv run python -m household plan household/private/household.json
+uv run pytest                                                           # 211 tests, no network
+```
+
+`household/private/` is git-ignored, so your file and reports stay out of git.
+You can also keep the file anywhere else and pass its path.
+
+## Where this came from
+
+Copied on 2026-12-10 from
+[pastrop/portfolio-agent](https://github.com/pastrop/portfolio-agent) at
+commit a08f249, where it was built. That repository keeps the full history.
+
+Besides `household/`, this repository holds the parts of portfolio-agent that
+the household tool uses, unchanged:
+
+| Path | Used for |
+|---|---|
+| `whatif/whatif.py` | what-if's daily-data loss check, simulation and correlations |
+| `whatif/proxy_resolver.py` | stand-in funds for funds too young to have 2008 prices |
+| `risk.py`, `correlation.py`, `loss_floor.py`, `pricing.py`, `report.py`, `tools.py` | what what-if itself uses |
+| `universe/categories.py` | fund category rules |
+| `universe/output/universe_2026-11-27.json` | the fund list: the planner's core funds and the groups of near-identical funds |
+
+The fund list was built by portfolio-agent's fund-list pipeline
+(`universe/build.py` there). To use a newer list, copy a newer
+`universe_*.json` into `universe/output/`; the newest file is used.
+
+## License
+
+MIT; see [LICENSE](LICENSE).

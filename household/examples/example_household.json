@@ -1,0 +1,43 @@
+{
+  "_comment": [
+    "Made-up household from review/HOUSEHOLD_PLAN.md section 3. Not anyone's real accounts.",
+    "Prices are pinned so the values match the plan ($100k of AAPL and so on).",
+    "Delete the \"price_per_share\" lines to value it at today's Yahoo prices.",
+    "target_international_share_of_stocks is \"same as today\": the planner keeps today's",
+    "share of international stocks, which is none in the plan's example.",
+    "taxable_accounts_limit_applies_to is empty: the plan's example treats all the accounts",
+    "as one pool. Write \"all taxable accounts\" there to give the Brokerage a loss limit of",
+    "its own (the same 15%): the plan then sells all the AAPL to meet it."
+  ],
+  "settings": {"max_loss_in_one_year_all_accounts": "15%",
+               "federal_income_tax_bracket": "24%",
+               "federal_long_term_capital_gains_tax_rate": "15%",
+               "state_income_tax_rate": "5%",
+               "tax_rate_on_traditional_ira_and_401k_withdrawals": "29%",
+               "expected_inflation_per_year": "2.5%",
+               "target_international_share_of_stocks": "same as today",
+               "taxable_accounts_limit_applies_to": []},
+  "accounts": [
+    {"name": "Brokerage", "type": "taxable",
+     "holdings": [
+       {"symbol": "AAPL", "price_per_share": 250,
+        "purchases": [{"date": "2012-05-01", "shares": 400, "total_cost": 15000}]},
+       {"symbol": "MSFT", "price_per_share": 500,
+        "purchases": [{"date": "2019-06-03", "shares": 100, "total_cost": 20000}]},
+       {"symbol": "VOO", "price_per_share": 600,
+        "purchases": [{"date": "2016-03-01", "shares": 250, "total_cost": 70000}]},
+       {"symbol": "BND", "price_per_share": 80,
+        "purchases": [{"date": "2021-08-02", "shares": 625, "total_cost": 56000}]},
+       {"symbol": "VUSXX", "shares": 50000}],
+     "dividends_reinvested_for": ["VOO"]},
+    {"name": "401(k)", "type": "401k",
+     "holdings": [
+       {"symbol": "VFIAX", "shares": 500, "price_per_share": 700},
+       {"symbol": "VBTLX", "shares": 10000, "price_per_share": 10}],
+     "funds_available_to_buy": ["VFIAX", "VBTLX", "VTIAX", "VMFXX"],
+     "contributions": [{"symbol": "VFIAX", "dollars_each_time": 2000, "how_often": "monthly"}]},
+    {"name": "Roth IRA", "type": "roth_ira",
+     "holdings": [{"symbol": "QQQ", "shares": 250, "price_per_share": 600}]}
+  ],
+  "holdings_to_keep": [{"account": "Brokerage", "symbol": "VUSXX", "keep_at_least_dollars": 50000}]
+}

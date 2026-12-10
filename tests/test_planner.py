@@ -1,0 +1,920 @@
+"""Household planner (H2) on fixed data: no network.
+
+The same fixed returns, yields and fund weights as tests/test_household.py,
+plus the four core funds the planner may buy (SPYM, IDEV, AGG, SGOV).  The
+made-up example in review/HOUSEHOLD_PLAN.md section 3 must come out as the
+household README describes: only BND is sold in the taxable account (a $6,000
+loss), tax due now -$870, stocks 80.3% -> 40.2%, 2008 -15.0%, 2022 -13.4%,
+yearly tax $1,571 -> $1,081.
+"""
+import json
+
+import pytest
+
+import test_household as th
+from household import __main__ as cli
+from household import classify, plan_report, planner, render, schema
+from household.market import StaticMarket
+
+META = {
+    **th.META,
+    "SPYM": dict(quote_type="ETF", name="State Street SPDR Portfolio S&P 500 ETF",
+                 category="Large Blend", top_holdings=th.TOP_SP500, **{"yield": .011}),
+    "IDEV": dict(quote_type="ETF", name="iShares Core MSCI International Developed Markets ETF",
+                 category="Foreign Large Blend", **{"yield": .03}),
+    "AGG": dict(quote_type="ETF", name="iShares Core US Aggregate Bond ETF",
+                category="Intermediate Core Bond", **{"yield": .042}),
+    "SGOV": dict(quote_type="ETF", name="iShares 0-3 Month Treasury Bond ETF",
+                 category="Ultrashort Bond", **{"yield": .042}),
+}
+FIRST = {**th.FIRST, "SPYM": "2005-11-15", "IDEV": "2017-03-21", "SGOV": "2020-05-26",
+         "JEPI": "2020-05-20"}
+
+
+@pytest.fixture(scope="module")
+def core():
+    """The fund list's core choices, fixed so a new fund list can't change the tests."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+        yield
+
+
+@pytest.fixture(scope="module")
+def market(core):
+    return StaticMarket(META, th.make_prices(FIRST))
+
+
+def plan(hh, market, **kw):
+    return planner.make_plan(hh, market, today=th.TODAY, with_whatif=False, chains=th.CHAINS,
+                             **kw)
+
+
+def taxable(holdings, settings=None):
+    """One taxable account.  The US/international split is off unless a test sets
+    it, so the tests of sale order and tax see only the loss limit."""
+    return schema.parse({"settings": {"limit": 0.15, "international_share": None,
+                                      **(settings or {})},
+                         "accounts": [{"name": "Taxable", "type": "taxable",
+                                       "holdings": holdings}]}, today=th.TODAY)
+
+
+@pytest.fixture(scope="module")
+def example(market):
+    return plan(schema.load(th.EXAMPLE, today=th.TODAY), market)
+
+
+# --------------------------------------------------------------------------
+# the plan's worked example
+# --------------------------------------------------------------------------
+def test_example_trades(example):
+    got = sorted((t["account"], t["action"], t["symbol"], round(t["dollars"]))
+                 for t in example["trades"])
+    assert got == sorted([
+        ("Brokerage", "sell", "BND", 50_000), ("Brokerage", "buy", "VOO", 49_800),
+        ("401(k)", "sell", "VFIAX", 350_000), ("401(k)", "buy", "VBTLX", 350_000),
+        ("Roth IRA", "sell", "QQQ", 150_000), ("Roth IRA", "buy", "SGOV", 149_937)])
+    # rounding to whole shares leaves a little cash
+    assert example["cash_left"] == pytest.approx({"Brokerage": 200.0, "Roth IRA": 63.0})
+
+
+def test_example_tax_losses_and_mix(example):
+    assert example["tax_now"] == pytest.approx(-870)        # $3,000 of loss at 29%
+    assert example["net_gain"] == pytest.approx(-6000)
+    assert example["loss_carried_forward"] == pytest.approx(3000)
+    b, a = example["before"], example["after"]
+    assert b["mix"]["stocks"]["your_share"] == pytest.approx(.803, abs=5e-4)
+    assert a["mix"]["stocks"]["your_share"] == pytest.approx(.402, abs=5e-4)
+    years = {y["year"]: y["your_money"] for y in a["years"]}
+    assert years[2008] == pytest.approx(-.150, abs=5e-4)
+    assert years[2022] == pytest.approx(-.134, abs=5e-4)
+    assert all(y["your_money"] >= -.15 for y in a["years"] if y["judged"])
+    assert (b["yearly_tax"], a["yearly_tax"]) == (pytest.approx(1571, abs=1),
+                                                  pytest.approx(1081, abs=1))
+    assert example["reachable"] and example["limit_used"] == .15
+
+
+def test_example_follows_the_rules(example):
+    trades = example["trades"]
+    # the taxable account sells only the purchase with a loss: the tax-free
+    # accounts make the rest of the change
+    assert [(t["symbol"], t["gain"] < 0) for t in trades
+            if t["type"] == "taxable" and t["action"] == "sell"] == [("BND", True)]
+    # the 401(k) trades only menu funds; no individual stocks are bought
+    assert {t["symbol"] for t in trades if t["account"] == "401(k)"} <= {
+        "VFIAX", "VBTLX", "VTIAX", "VMFXX"}
+    assert not [t for t in trades if t["action"] == "buy" and t["symbol"] in ("AAPL", "MSFT")]
+    # nothing in BND's near-copy group is bought while its loss is taken
+    assert not [t for t in trades if t["action"] == "buy" and t["symbol"] in ("AGG", "BND")]
+    # "keep" holds, and every account's total stays the same
+    rows = {r["account"]: r for r in example["accounts"]}
+    assert {h["symbol"]: h["after"] for h in rows["Brokerage"]["holdings"]}["VUSXX"] >= 50_000
+    for r in example["accounts"]:
+        assert sum(h["after"] for h in r["holdings"]) == pytest.approx(
+            sum(h["before"] for h in r["holdings"]), abs=.01)
+
+
+def test_example_wash_sales_and_new_money(example):
+    (w,) = example["wash_sales"]
+    assert w["sold"] == ["BND"] and w["loss"] == pytest.approx(6000)
+    assert w["dont_buy"] == ["AGG", "BND"] and w["until"] == "2027-01-05"
+    # VBTLX is the same fund as BND in another share class; the planner can't
+    # tell yet, so it asks you to check
+    assert w["check"] == ["VBTLX in 401(k)"]
+    assert example["contributions"] == [{"account": "401(k)", "amount": 2000.0,
+                                         "every": "month", "now": "VFIAX",
+                                         "split": {"VBTLX": 2000.0}}]
+
+
+def test_example_other_stock_returns(example):
+    s5, s9 = example["sensitivity"]
+    assert s5["stocks_share"] == pytest.approx(.402, abs=5e-4)
+    assert s5["tax_now"] == pytest.approx(-870)
+    # at 9% a year, selling $100,000 of stocks with gains in the taxable account pays
+    assert s9["stocks_share"] == pytest.approx(.479, abs=5e-4)
+    assert s9["tax_now"] == pytest.approx(17_000, abs=1)
+    assert s9["taxable_stocks_sold"] == pytest.approx(100_000, abs=1)
+
+
+def test_example_report(example, tmp_path):
+    text = plan_report.markdown(example)
+    assert "| Sell | BND | 2021-08-02 | 625 | $50,000 | -$6,000 |" in text
+    assert "Tax due now: **-$870**" in text
+    assert "2008 -32.2% → -15.0%" in text
+    assert "Check VBTLX in 401(k) before buying it" in text
+    assert "$2,000 to VBTLX (now it goes to VFIAX)" in text
+    md, js = render.write(example, str(tmp_path), "household_plan", text)
+    with open(js) as f:
+        assert json.load(f)["tax_now"] == pytest.approx(-870)
+    with open(md) as f:
+        assert f.read() == text
+
+
+def test_same_holding_groups():
+    g = planner.same_holding_groups(th.CHAINS)
+    assert g["VOO"] == g["SPY"] == g["IVV"] == "IVV"
+    assert g["BND"] == g["AGG"] == "AGG"
+    assert g["QQQ"] == "QQQ"
+
+
+# --------------------------------------------------------------------------
+# rules
+# --------------------------------------------------------------------------
+LOTS = [{"date": "2010-01-04", "shares": 250, "cost": 75000},    # large gain
+        {"date": "2020-03-02", "shares": 50, "cost": 27000},     # $3,000 gain, long-term
+        {"date": "2026-09-01", "shares": 50, "cost": 27000},     # $3,000 gain, short-term
+        {"date": "2022-01-03", "shares": 50, "cost": 35000}]     # $5,000 loss
+
+
+def test_purchases_sold_in_order_of_tax(market):
+    hh = taxable([{"symbol": "VOO", "price": 600, "lots": LOTS},
+                  {"symbol": "SHV", "price": 100,
+                   "lots": [{"date": "2015-06-01", "shares": 800, "cost": 80000}]}])
+    res = plan(hh, market)
+    sold = {t["date"]: t["shares"] for t in res["trades"]
+            if t["action"] == "sell" and t["symbol"] == "VOO"}
+    assert sold["2022-01-03"] == 50                  # the loss first, all of it
+    assert sold["2020-03-02"] == 50                  # then the gain taxed at 20%
+    assert 0 < sold["2026-09-01"] < 50               # the same gain at 29%: only part
+    assert "2010-01-04" not in sold                  # the large gain is kept
+    assert res["reachable"]
+    assert all(y["your_money"] >= -.15 for y in res["after"]["years"] if y["judged"])
+
+
+def test_tax_budget(market):
+    hh = taxable([{"symbol": "VOO", "price": 600,
+                   "lots": [{"date": "2010-01-04", "shares": 400, "cost": 120000}]}])
+    free = plan(hh, market)
+    assert free["reachable"] and free["tax_now"] == pytest.approx(11_880, abs=1)
+    res = plan(hh, market, tax_budget=5000)
+    assert 0 < res["tax_now"] <= 5000                # rounding never goes over the budget
+    assert not res["reachable"]
+    alt = {x["tax_budget"]: x for x in res["alternatives"]}
+    assert alt[0.0]["tax_now"] == pytest.approx(0, abs=1) and not alt[0.0]["within"]
+    assert alt[None]["within"] and alt[None]["tax_now"] > 5000
+    text = plan_report.markdown(res)
+    assert "can't be reached with these rules" in text
+    assert "## Tax limits side by side" in text
+
+
+def test_company_cap(market):
+    hh = schema.load(th.EXAMPLE, today=th.TODAY)
+    hh.settings.company_cap = .12
+    res = plan(hh, market)
+    top = res["after"]["companies"][0]
+    assert top["company"] == "AAPL" and top["share"] <= .12 + 1e-6
+    # AAPL is held directly only in the taxable account, so some is sold there
+    assert [t["symbol"] for t in res["trades"]
+            if t["action"] == "sell" and t["symbol"] == "AAPL"] == ["AAPL"]
+
+
+def test_holding_without_purchases_is_not_sold(market):
+    hh = schema.parse({"settings": {"limit": .15}, "accounts": [
+        {"name": "Taxable", "type": "taxable",
+         "holdings": [{"symbol": "VOO", "shares": 400, "price": 600}]},
+        {"name": "Roth", "type": "roth", "holdings": [{"symbol": "QQQ", "shares": 250,
+                                                       "price": 600}]}]}, today=th.TODAY)
+    res = plan(hh, market)
+    assert not [t for t in res["trades"] if t["account"] == "Taxable"]
+    assert [x["symbol"] for x in res["left_as_is"]] == ["VOO"]
+    assert "no purchases listed" in res["left_as_is"][0]["why"]
+
+
+def test_cli_plan(tmp_path, market, monkeypatch, capsys):
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    assert cli.main(["plan", th.EXAMPLE, "--out", str(tmp_path), "--no-whatif"]) == 0
+    out = capsys.readouterr().out
+    assert "6 trades. Tax due now -$870; yearly tax $1,571 -> $1,081." in out
+    assert "2008: -32.2% -> -15.0%" in out
+    assert (tmp_path / "household_plan.md").exists()
+    assert json.loads((tmp_path / "household_plan.json").read_text())["trades"]
+
+
+# --------------------------------------------------------------------------
+# fund offers, the US/international split, 401(k)s without a menu, your own
+# loss limit, and the report's reasons
+# --------------------------------------------------------------------------
+def two_accounts(taxable_holdings, roth_holdings, settings=None, keep=()):
+    """A taxable account and a Roth, as one pool (no limit of the taxable account's
+    own) unless ``settings`` says otherwise, so each test sees only its own rule."""
+    return schema.parse({"settings": {"limit": 0.15, "near_term_accounts": [],
+                                      **(settings or {})},
+                         "accounts": [{"name": "Taxable", "type": "taxable",
+                                       "holdings": taxable_holdings},
+                                      {"name": "Roth", "type": "roth",
+                                       "holdings": roth_holdings}],
+                         "keep": list(keep)}, today=th.TODAY)
+
+
+def jepi(cost):
+    """$114,000 of JEPI bought in 2023 for ``cost``, and $50,000 of cash."""
+    return [{"symbol": "JEPI", "price": 57,
+             "lots": [{"date": "2023-03-01", "shares": 2000, "cost": cost}]},
+            {"symbol": "VUSXX", "shares": 50000}]
+
+
+ROTH_VOO = [{"symbol": "VOO", "shares": 250, "price": 600}]
+
+
+def buys(res, account=None):
+    return {t["symbol"] for t in res["trades"]
+            if t["action"] == "buy" and account in (None, t["account"])}
+
+
+def test_option_income_fund_does_not_stand_in_for_the_sp500_fund(market):
+    res = plan(two_accounts(jepi(110_000), ROTH_VOO), market)
+    # JEPI is a "Derivative Income" fund, not "Large Blend" like SPYM: the taxable
+    # account is offered SPYM, and JEPI is only kept or sold
+    assert "SPYM" in buys(res, "Taxable") and "JEPI" not in buys(res)
+    (t,) = [t for t in res["trades"] if t["symbol"] == "JEPI"]
+    assert t["action"] == "sell" and t["reason"] == (
+        "its payouts are taxed every year: after tax it grows about 4.7% a year here, "
+        "against 6.8% for SPYM; $800 of tax on a long-term gain of $4,000")
+
+
+def test_international_share_stays_where_you_set_it(market):
+    res = plan(two_accounts(jepi(110_000), ROTH_VOO, {"international_share": .3}), market)
+    assert res["international"]["before"] == 0 and res["international_share_set"]
+    assert .25 - 1e-3 <= res["international"]["after"] <= .35 + 1e-3
+    half = plan(two_accounts(jepi(110_000), ROTH_VOO, {"international_share": .5}), market)
+    assert .45 - 1e-3 <= half["international"]["after"] <= .55 + 1e-3
+    assert "International stocks, as a share of your stocks:** 0.0% → 25.0%" in \
+        plan_report.markdown(res)
+
+
+def test_international_share_stays_near_today_unless_you_set_it(market):
+    # none today, so none bought
+    res = plan(two_accounts(jepi(110_000), ROTH_VOO), market)
+    assert res["international_share"] == 0 and not res["international_share_set"]
+    assert res["international"]["after"] <= .05 + 1e-6 and "IDEV" not in buys(res)
+    # $30,000 of IDEV next to $150,000 of VOO, $114,000 of JEPI (all US) and cash
+    roth = ROTH_VOO + [{"symbol": "IDEV", "shares": 400, "price": 75}]
+    res = plan(two_accounts(jepi(110_000), roth), market)
+    today = res["international"]["before"]
+    assert res["international_share"] == pytest.approx(today) and today > .05
+    assert abs(res["international"]["after"] - today) <= .05 + 1e-3
+
+
+@pytest.mark.parametrize("type_, name, employer", [
+    ("401k", "Work", True), ("traditional", "My 401(k)", True), ("traditional", "403b", True),
+    ("traditional", "457 plan", True), ("traditional", "TSP", True),
+    ("roth", "Roth 401k", True), ("traditional", "IRA", False), ("roth", "Roth IRA", False),
+    ("taxable", "Brokerage", False),
+    # an IRA named after the plan it came from is still an IRA
+    ("traditional", "Rollover from old 401k", False),
+    ("traditional", "IRA (from my 403b)", False), ("rollover_ira", "Old 401k", False),
+    ("Roth IRA", "Roth 401(k) money", False), ("401k", "Rollover", True)])
+def test_employer_plan_from_type_or_name(type_, name, employer):
+    assert schema.employer_plan(type_, name) is employer
+
+
+def test_a_lot_smaller_than_the_smallest_sale_is_sold_whole_or_not_at_all():
+    # 0 or at least the whole lot: a rule allowing 40% of it leaves it unsold
+    for cap, sold in ((.4, 0.0), (1.0, 1.0)):
+        lp = planner._LP()
+        v = lp.var(ub=1.0, cost=-1.0, either_zero_or_at_least=1.0)
+        lp.row({v: 1.0}, ub=cap)
+        assert lp.solve()[v] == pytest.approx(sold)
+    # between the smallest sale and the whole: as before
+    lp = planner._LP()
+    v = lp.var(ub=1.0, cost=-1.0, either_zero_or_at_least=.25)
+    lp.row({v: 1.0}, ub=.4)
+    assert lp.solve()[v] == pytest.approx(.4)
+
+
+def test_employer_plan_without_menu_buys_only_its_own_funds(market):
+    hh = schema.parse({"settings": {"limit": .15, "international_share": .3}, "accounts": [
+        {"name": "Work 401k", "type": "traditional",
+         "holdings": [{"symbol": "VFIAX", "shares": 400, "price": 700},
+                      {"symbol": "VMFXX", "shares": 20000}]},
+        {"name": "IRA", "type": "traditional",
+         "holdings": [{"symbol": "QQQ", "shares": 300, "price": 600}]}]}, today=th.TODAY)
+    assert [a.employer_plan for a in hh.accounts] == [True, False]
+    res = plan(hh, market)
+    assert {t["symbol"] for t in res["trades"] if t["account"] == "Work 401k"} <= {
+        "VFIAX", "VMFXX"}
+    # an IRA without a menu still gets the core funds
+    assert "IDEV" in buys(res, "IRA") and buys(res, "IRA") <= set(planner.CORE_FALLBACK.values())
+    assert res["menu_missing"] == [{"account": "Work 401k", "funds": ["VFIAX", "VMFXX"]}]
+    assert "**Work 401k has no funds_available_to_buy in the household file**" in plan_report.markdown(res)
+
+
+def test_plan_needs_your_loss_limit(market, tmp_path, monkeypatch, capsys):
+    doc = {"accounts": [{"name": "Roth", "type": "roth",
+                         "holdings": [{"symbol": "QQQ", "shares": 250, "price": 600}]}]}
+    hh = schema.parse(doc, today=th.TODAY)
+    assert not hh.limit_given
+    with pytest.raises(planner.PlanError, match="set your loss limit first"):
+        plan(hh, market)
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps(doc))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 1
+    assert "set your loss limit first" in capsys.readouterr().err
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif",
+                     "--limit", "0.1"]) == 0
+    assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .1
+
+
+def test_template_states_both_loss_limits(tmp_path):
+    p = str(tmp_path / "household.json")
+    schema.write_template(p)
+    with open(p) as f:
+        raw = json.load(f)["settings"]
+    assert raw["max_loss_in_one_year_all_accounts"] == "10%"
+    assert raw["max_loss_in_one_year_taxable_accounts"] == "10%"
+    assert raw["target_international_share_of_stocks"] == "same as today"
+    hh = schema.load(p, today=th.TODAY)
+    s = hh.settings
+    assert hh.limit_given and s.limit == pytest.approx(.10)
+    assert s.near_term_limit == pytest.approx(.10) and s.near_term_accounts is None
+    assert s.international_share is None and s.company_cap is None
+
+
+def test_other_loss_limits(example):
+    rows = example["limit_table"]
+    assert [r["limit"] for r in rows] == [.05, .10, .15, .20]
+    assert [r["yours"] for r in rows] == [False, False, True, False]
+    for key in ("stocks_share", "expected_gain"):
+        assert [r[key] for r in rows] == sorted(r[key] for r in rows)
+    assert all(r["worst"] >= -r["limit"] - 1e-6 for r in rows)
+    # your row is the plan itself
+    mine = rows[2]
+    assert mine["expected_gain"] == pytest.approx(example["expected_gain"]["after"])
+    assert mine["tax_now"] == pytest.approx(example["tax_now"])
+    text = plan_report.markdown(example)
+    assert "| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | -$870 |" in text
+    assert "Expected gain a year on your money:** $54,419 → $45,140" in text
+
+
+def test_limit_between_the_table_rows(market):
+    hh = schema.load(th.EXAMPLE, today=th.TODAY)
+    hh.settings.limit = .12
+    res = plan(hh, market)
+    assert [(r["limit"], r["yours"]) for r in res["limit_table"]] == [
+        (.05, False), (.10, False), (.12, True), (.15, False), (.20, False)]
+
+
+def test_sold_for_its_past_losses_and_keep(market):
+    roth_aapl = [{"symbol": "AAPL", "shares": 400, "price": 250}]
+    cash = [{"symbol": "VUSXX", "shares": 100000}]
+    res = plan(two_accounts(cash, roth_aapl), market)
+    (t,) = [t for t in res["trades"] if t["symbol"] == "AAPL"]
+    assert t["reason"].startswith("fell 57% in 2008, against 37% for SPYM: without it the "
+                                  "household can hold more stocks within the loss limit")
+    assert 'list it under "holdings_to_keep"' in t["reason"]
+    kept = plan(two_accounts(cash, roth_aapl, keep=[
+        {"account": "Roth", "symbol": "AAPL", "at_least": 100_000}]), market)
+    assert not [t for t in kept["trades"] if t["symbol"] == "AAPL"]
+
+
+def test_wash_sale_check_only_for_the_same_category(market):
+    res = plan(two_accounts(jepi(130_000), ROTH_VOO), market)
+    (w,) = res["wash_sales"]
+    # SPYM is bought in the same account, but it isn't an option-income fund
+    assert w["sold"] == ["JEPI"] and w["check"] == []
+    assert "SPYM" in buys(res, "Taxable")
+
+
+def test_smallest_purchase_is_flat(market, monkeypatch):
+    # with $60,000 as the smallest purchase, the Brokerage can't buy the $49,800 of
+    # VOO it buys at $1,000, even though $60,000 is 16% of the account
+    monkeypatch.setattr(planner, "MIN_TRADE", 60_000)
+    res = plan(schema.load(th.EXAMPLE, today=th.TODAY), market)
+    bought = [t for t in res["trades"] if t["action"] == "buy"]
+    assert all(t["dollars"] > 60_000 - t["dollars"] / t["shares"] - 1e-6 for t in bought)
+    assert {t["symbol"]: round(t["dollars"]) for t in bought}["VOO"] == 60_000
+
+
+def test_cash_in_the_account_is_spent_not_traded(market):
+    holdings = jepi(110_000) + [{"symbol": "CASH", "value": 25_000}]
+    res = plan(two_accounts(holdings, ROTH_VOO), market)
+    assert [t["dollars"] for t in res["trades"] if t["symbol"] == "CASH"] == [25_000]
+    text = plan_report.markdown(res)
+    assert "| Sell | CASH |" not in text
+    assert "The purchases also use the $25,000 of cash already in this account." in text
+    n = len(plan_report.real_trades(res["trades"]))
+    assert n == len(res["trades"]) - 1 and f"- **{n} trades in 2 accounts.**" in text
+
+
+# --------------------------------------------------------------------------
+# the $1,000 rule for sales, what each sale is worth, why cash goes into
+# stocks, and the question for your loss limit
+def test_a_sale_has_to_be_worth_1000_dollars(market, monkeypatch):
+    # $2,500 of cash moved into stocks adds about $690 over 10 years: it stays
+    holdings = jepi(110_000) + [{"symbol": "CASH", "value": 2500}]
+    res = plan(two_accounts(holdings, ROTH_VOO), market)
+    assert "CASH" not in {t["symbol"] for t in res["trades"]}
+    assert res["sale_values"] and all(v["worth"] >= planner.MIN_SALE_VALUE or v["needed_for"]
+                                      for v in res["sale_values"])
+    # without the rule it is spent
+    monkeypatch.setattr(planner, "MIN_SALE_VALUE", 0.0)
+    res = plan(two_accounts(holdings, ROTH_VOO), market)
+    assert [t["dollars"] for t in res["trades"] if t["symbol"] == "CASH"] == [2500]
+
+
+def test_what_each_sale_is_worth(example):
+    vals = {(v["account"], v["symbol"]): v for v in example["sale_values"]}
+    assert set(vals) == {("Brokerage", "BND"), ("401(k)", "VFIAX"), ("Roth IRA", "QQQ")}
+    assert all(v["worth"] >= 1000 and not v["needed_for"] for v in vals.values())
+    bnd = vals[("Brokerage", "BND")]
+    assert bnd["sold"] == 50_000 and bnd["tax"] == -1200
+    text = plan_report.markdown(example)
+    assert "## What each sale is worth" in text
+    assert f"| Brokerage | BND | $50,000 | -$1,200 | {render.money(bnd['worth'])} |" in text
+    assert "| 401(k) | VFIAX | $350,000 | — |" in text
+
+
+def test_a_sale_the_loss_limit_needs(market):
+    # all the stocks are in VOO: no plan that keeps it is within the limit
+    hh = taxable([{"symbol": "VOO", "price": 600,
+                   "lots": [{"date": "2020-01-02", "shares": 250, "cost": 75_000}]},
+                  {"symbol": "VUSXX", "shares": 50_000}])
+    res = plan(hh, market)
+    v = next(v for v in res["sale_values"] if v["symbol"] == "VOO")
+    assert v["worth"] is None and v["needed_for"] == "the loss limit"
+    # the cash that goes into AGG lets it keep more VOO: that is what it is worth
+    cash = next(v for v in res["sale_values"] if v["symbol"] == "VUSXX")
+    assert cash["worth"] >= 1000 and not cash["needed_for"]
+    assert "| Taxable | VOO |" in plan_report.markdown(res)
+    assert "| needed for your loss limit |" in plan_report.markdown(res)
+
+
+def test_a_sale_whose_plan_without_it_cant_be_solved(market):
+    # only the hard rules you set can make keeping a holding impossible; a solver that
+    # stops for another reason (its time limit, say) leaves the sale's worth unknown
+    hh = taxable([{"symbol": "VOO", "price": 600,
+                   "lots": [{"date": "2020-01-02", "shares": 250, "cost": 75_000}]},
+                  {"symbol": "VUSXX", "shares": 50_000}])
+    res = plan(hh, market)
+    _, assets, _ = planner._setup(hh, market, th.TODAY, th.CHAINS)
+    sol = {"after": {j: a.value for j, a in enumerate(assets)}}
+    trades = [{"action": "sell", "account": "Taxable", "symbol": "VOO",
+               "dollars": 150_000.0, "tax": 0.0}]
+
+    def row(infeasible=True, cap=None, budget=None):
+        def run(*args, **kw):
+            raise planner.PlanError("no plan", infeasible=infeasible)
+        hh.settings.company_cap = cap
+        (v,) = planner._sale_values(assets, trades, sol, run, .15, budget, hh.settings)
+        return v
+
+    assert row(cap=.1)["needed_for"] == "the company cap"
+    assert row(cap=.1, budget=5000)["needed_for"] == "the company cap and tax budget"
+    assert row(budget=5000)["needed_for"] == "the tax budget"
+    assert row()["needed_for"] == "a rule you set"
+    v = row(infeasible=False, cap=.1)
+    assert (v["needed_for"], v["worth"], v["unsolved"]) == (None, None, True)
+    text = plan_report.markdown({**res, "sale_values": [v]})
+    assert ("| Taxable | VOO | $150,000 | $0 | unknown: the solver couldn't finish the "
+            "plan that keeps it |") in text
+
+
+def test_why_cash_goes_into_stocks(market, example):
+    # SPYM, and AGG: bonds rose in 2008, so with them the limit allows more stocks
+    res = plan(taxable([{"symbol": "VUSXX", "shares": 200_000}]), market)
+    assert buys(res) == {"SPYM", "AGG"}
+    text = plan_report.markdown(res)
+    assert ("- **Why cash goes into stocks:** the plan assumes stocks return 7% a year, "
+            "against the 4.10% VUSXX paid over the past year. Your 15% loss limit sets how much: "
+            "with ") in text
+    assert "If stocks returned 5%, the plan would put" in text
+    # the example sells stocks: no such line
+    assert "Why cash goes into stocks" not in plan_report.markdown(example)
+
+
+def test_loss_limit_choices(market):
+    hh = schema.load(th.EXAMPLE, today=th.TODAY)
+    rows = planner.loss_limit_choices(hh, market, today=th.TODAY, chains=th.CHAINS)
+    assert [r["limit"] for r in rows] == [.05, .1, .15, .2]
+    assert [r["saved"] for r in rows] == [False, False, True, False]
+    assert all(r["within"] for r in rows)
+    assert [r["stocks_share"] for r in rows] == sorted(r["stocks_share"] for r in rows)
+    hh.settings.limit = .125
+    rows = planner.loss_limit_choices(hh, market, today=th.TODAY, chains=th.CHAINS)
+    assert [r["limit"] for r in rows] == [.05, .1, .125, .15, .2]
+
+
+@pytest.mark.parametrize("text, value", [
+    ("10", .1), ("10%", .1), ("12.5%", .125), ("0.15", .15), (" 15 ", .15), ("1", .01),
+    ("0.5%", .005), ("abc", None), ("0", None), ("100", None), ("-5", None), ("", None)])
+def test_reading_a_loss_limit(text, value):
+    got = cli._parse_limit(text)
+    assert got is None if value is None else got == pytest.approx(value)
+
+
+def test_plan_asks_for_the_loss_limit(market, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = []
+
+    def answer(prompt=""):
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+    monkeypatch.setattr("builtins.input", answer)
+    args = ["plan", th.EXAMPLE, "--out", str(tmp_path), "--no-whatif"]
+
+    # Enter keeps the household file's 15%
+    answers[:] = [""]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    for row in ("     5%   20.0%", "    10%   29.7%", "    20%   52.9%"):
+        assert row in out
+    assert "<- household file" in out and "Planning with a 15% loss limit" in out
+    assert "6 trades. Tax due now -$870" in out
+
+    # a wrong answer is asked again; 12.5 means 12.5%
+    answers[:] = ["abc", "12.5"]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "Type a number between 0 and 100" in out and "Planning with a 12.5% loss limit" in out
+    assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .125
+
+    # --limit skips the question
+    assert cli.main(args + ["--limit", "10"]) == 0
+    assert "<- household file" not in capsys.readouterr().out
+    assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .1
+
+    # no answer: nothing planned
+    answers[:] = []
+    assert cli.main(args) == 1
+    assert "No loss limit given; nothing planned." in capsys.readouterr().err
+
+
+def test_plan_asks_when_the_file_has_no_limit(market, tmp_path, monkeypatch, capsys):
+    doc = {"accounts": [{"name": "Roth", "type": "roth",
+                         "holdings": [{"symbol": "QQQ", "shares": 250, "price": 600}]}]}
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps(doc))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = ["", "10"]
+    monkeypatch.setattr("builtins.input", lambda prompt="": answers.pop(0))
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
+    out = capsys.readouterr().out
+    assert "<- household file" not in out and "Type a number between 0 and 100" in out
+    assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .1
+
+
+# --------------------------------------------------------------------------
+# the money you may need soon: a loss limit of the taxable accounts' own
+# --------------------------------------------------------------------------
+SOON = {"accounts": [{"name": "Brokerage", "type": "taxable",
+                      "holdings": [{"symbol": "VUSXX", "shares": 100_000}]},
+                     {"name": "IRA", "type": "traditional",
+                      "holdings": [{"symbol": "VUSXX", "shares": 400_000}]}]}
+
+
+def soon_and_later(settings=None):
+    """$100,000 of cash in a taxable account and $400,000 in a traditional IRA."""
+    return schema.parse({"settings": {"limit": .15, **(settings or {})}, **SOON},
+                        today=th.TODAY)
+
+
+@pytest.fixture(scope="module")
+def soon(market):
+    return plan(soon_and_later(), market)
+
+
+def worst(view):
+    return min(y["your_money"] for y in view["years"])
+
+
+def test_the_taxable_accounts_have_a_limit_of_their_own(market, soon):
+    # as one pool, the stocks go where they cost the least tax: the taxable account
+    # is all SPYM
+    pool = plan(soon_and_later({"near_term_accounts": []}), market)
+    assert pool["near"] is None and pool["near_table"] == []
+    assert buys(pool, "Brokerage") == {"SPYM"}
+    # by default the taxable accounts keep the household's limit on their own
+    n = soon["near"]
+    assert (n["accounts"], n["limit"], n["set"], n["reachable"]) == (
+        ["Brokerage"], .15, False, True)
+    assert buys(soon, "Brokerage") == {"SPYM", "AGG"}
+    assert -.15 - 1e-6 <= worst(n["after"]) < -.149
+    assert worst(soon["after"]) >= -.15 - 1e-6 and n["rest"]["accounts"] == ["IRA"]
+    # the IRA holds more of the stocks; the household gives up a little expected gain
+    assert soon["expected_gain"]["after"] < pool["expected_gain"]["after"]
+    (agg,) = [t for t in soon["trades"] if (t["account"], t["symbol"]) == ("Brokerage", "AGG")]
+    assert agg["reason"] == ("keeps Brokerage within its own 15% limit; its interest costs "
+                             "1.22% of its value a year in tax here")
+
+
+def test_the_report_shows_each_group(soon):
+    text = plan_report.markdown(soon)
+    assert ("Brokerage, your taxable account, has a limit of its own: 15% "
+            "(the household's).") in text
+    assert ("- **Brokerage on its own:** 2008 +2.8% → -15.0%, 2020 +0.8% → +11.7%, "
+            "2022 +0.9% → -13.1%: within its own 15% limit in every judged year. "
+            "In stocks: 0.0% → 49.2%.") in text
+    # losses by group: Brokerage, then the IRA
+    assert "| 2022 | +0.9% | -13.1% | +0.9% | -15.7% |" in text
+    # other loss limits: Brokerage follows each row's
+    assert "| 5% | 21.5% | -5.0% (2008) | -$19,200 | -5.0% (2008) | $17,352 | $0 |" in text
+    assert "Brokerage follows each row's limit, as its own limit follows yours." in text
+    # other limits for Brokerage, the household at 15%
+    assert "| Limit for Brokerage | Its stocks | Its worst past year |" in text
+    assert "| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 | $0 | $0 |" in text
+    assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 | $0 | $0 |" in text
+    # aimed below their limit (what-if's daily data): the other rows were too
+    assert "as this plan was. To change the limit" not in text
+    aimed = {**soon, "near": {**soon["near"], "limit_used": .146}}
+    assert ("Each was aimed 0.4 points below its limit, as this plan was. To change the "
+            "limit") in plan_report.markdown(aimed)
+
+
+def test_a_limit_of_their_own_none_or_lower(market):
+    none = plan(soon_and_later({"near_term_limit": "none"}), market)
+    n = none["near"]
+    assert (n["limit"], n["limit_used"], n["set"]) == (None, None, True)
+    # shown, not limited: the stocks go to the taxable account, as in one pool
+    assert buys(none, "Brokerage") == {"SPYM"} and worst(n["after"]) < -.35
+    # 1% to 5% in 1% steps, the household's 15%, and none (theirs)
+    assert [(r["limit"], r["yours"]) for r in none["near_table"]] == [
+        (.01, False), (.02, False), (.03, False), (.04, False), (.05, False), (.15, False),
+        (None, True)]
+    assert ("Brokerage, your taxable account, has no limit of its own"
+            in plan_report.markdown(none))
+    low = plan(soon_and_later({"near_term_limit": .05}), market)
+    assert (low["near"]["limit"], low["near"]["set"]) == (.05, True)
+    assert worst(low["near"]["after"]) >= -.05 - 1e-6
+    assert [(r["limit"], r["yours"]) for r in low["near_table"]] == [
+        (.01, False), (.02, False), (.03, False), (.04, False), (.05, True), (.15, False),
+        (None, False)]
+    shares = [r["near"]["stocks_share"] for r in low["near_table"]]
+    assert shares == sorted(shares) and shares[-1] == pytest.approx(1.0)
+    # your own limit for them stays put in the other loss limits table
+    assert all(r["near"]["worst"] >= -.05 - 1e-6 for r in low["limit_table"])
+    assert "Brokerage keeps its own limit of 5% in every row." in plan_report.markdown(low)
+
+
+def test_which_accounts_and_limit(market):
+    assert soon_and_later({"near_term_limit": "None"}).settings.near_term_limit == \
+        schema.NO_LIMIT
+    # "same as all accounts" follows the household's limit, as leaving it out does
+    same = planner.near_term(soon_and_later(
+        {"max_loss_in_one_year_taxable_accounts": "Same as all accounts"}))
+    assert (same["limit"], same["set"]) == (.15, False)
+    assert soon_and_later({"near_term_limit": "same as all accounts"}) == soon_and_later()
+    # the whole household at the household's limit is no group of its own
+    assert planner.near_term(soon_and_later({"near_term_accounts": ["Brokerage", "IRA"]})) \
+        is None
+    both = planner.near_term(soon_and_later({"near_term_accounts": ["IRA", "Brokerage"],
+                                             "near_term_limit": .1}))
+    assert (both["accounts"], both["label"], both["limit"]) == (
+        ["Brokerage", "IRA"], "Brokerage and IRA", .1)
+    assert planner.near_term(soon_and_later({"near_term_accounts": ["IRA"]}))["accounts"] == \
+        ["IRA"]
+
+
+@pytest.mark.parametrize("settings, problem", [
+    ({"near_term_accounts": "Brokerage"},
+     'settings.near_term_accounts: give "all taxable accounts", a list of account names'),
+    ({"near_term_accounts": ["Brokrage"]},
+     "settings.near_term_accounts: no account named 'Brokrage'"),
+    ({"near_term_limit": 10}, "settings.near_term_limit: 10 looks like a percent"),
+    # 1 would otherwise mean no limit at all, not 1%
+    ({"near_term_limit": 1}, 'settings.near_term_limit: 1 looks like a percent; write 15% '
+                             'as "15%", or "none" for no limit of their own'),
+    ({"near_term_limit": "ten"}, "settings.near_term_limit: 'ten' is not a number")])
+def test_near_term_settings_are_checked(settings, problem):
+    with pytest.raises(schema.InputError) as e:
+        soon_and_later(settings)
+    assert any(p.startswith(problem) for p in e.value.problems)
+
+
+def test_a_sale_the_limit_of_their_own_needs(market):
+    # $120,000 of VOO in the taxable account would lose 36.8% in a year like 2008
+    hh = schema.parse({"settings": {"limit": .15}, "accounts": [
+        {"name": "Brokerage", "type": "taxable",
+         "holdings": [{"symbol": "VOO", "price": 600,
+                       "lots": [{"date": "2020-01-02", "shares": 200, "cost": 60_000}]}]},
+        SOON["accounts"][1]]}, today=th.TODAY)
+    res = plan(hh, market)
+    (t,) = [t for t in res["trades"] if t["symbol"] == "VOO"]
+    assert t["action"] == "sell" and t["reason"].startswith(
+        "fell 37% in 2008: selling it keeps Brokerage within its own 15% limit")
+    v = next(v for v in res["sale_values"] if v["symbol"] == "VOO")
+    assert v["worth"] is None and v["needed_for"] == "the limit for Brokerage"
+    assert "| needed for your limit for Brokerage |" in plan_report.markdown(res)
+
+
+def test_a_sale_that_spares_selling_another_holding(market):
+    # with $45,000 of VOO kept, the taxable account needs bonds for its own limit.
+    # Moving its cash into AGG is worth less than $1,000, but keeping the cash would
+    # mean selling the JEPI instead: one sale either way, and this one is worth more
+    hh = schema.parse({"settings": {"limit": .15}, "accounts": [
+        {"name": "Brokerage", "type": "taxable", "holdings": [
+            {"symbol": "VOO", "price": 600,
+             "lots": [{"date": "2020-01-02", "shares": 75, "cost": 22_500}]},
+            {"symbol": "QQQ", "price": 600,
+             "lots": [{"date": "2021-01-04", "shares": 5, "cost": 2_400}]},
+            {"symbol": "JEPI", "price": 57,
+             "lots": [{"date": "2023-03-01", "shares": 2_500 / 57, "cost": 2_375}]},
+            {"symbol": "VUSXX", "shares": 60_000}]},
+        SOON["accounts"][1]],
+        "keep": [{"account": "Brokerage", "symbol": "VOO", "at_least": 45_000}]},
+        today=th.TODAY)
+    res = plan(hh, market)
+    v = next(v for v in res["sale_values"] if (v["account"], v["symbol"]) == (
+        "Brokerage", "VUSXX"))
+    assert v["worth"] < planner.MIN_SALE_VALUE and not v["needed_for"]
+    assert [(o["account"], o["symbol"], round(o["dollars"])) for o in v["instead"]] == [
+        ("Brokerage", "JEPI", 2500)]
+    assert "JEPI" not in {t["symbol"] for t in res["trades"]}
+    text = plan_report.markdown(res)
+    assert "| Worth over 10 years | If kept, the plan sells instead |" in text
+    assert f"| {render.money(v['worth'])} | Brokerage JEPI ($2,500) |" in text
+    assert "so the sale can be worth less than $1,000 and still be made" in text
+
+
+def daily(worst, limit):
+    """What-if's daily-data result, made up: the worst year's loss."""
+    return {"performed": True, "result": {"loss_floor": {
+        "performed": True, "organic_pass": worst >= -limit - 1e-9,
+        "worst_gross_annual_loss": worst, "worst_year": 2008}}}
+
+
+def test_a_limit_that_cant_be_aimed_lower_is_held(market, monkeypatch):
+    # what-if's daily data, made up here: the household's worst year 0.5 point
+    # worse than its calendar years, and the taxable account losing 20% whatever
+    # it holds.  The planner aims both limits lower: the household's to 14.4%, the
+    # taxable account's to 9.9%, which the $60,000 of VOO it must keep makes
+    # impossible.  So the taxable account's limit is held at 15% and the
+    # household's stays aimed lower
+    real_check, real_near = planner.K.run_check, planner._near_check
+
+    def check(hh, *args, **kw):
+        res = real_check(hh, *args, **kw)
+        worst = min(y["your_money"] for y in res["stress"]["years"] if y["judged"])
+        res["whatif"] = daily(worst - .005, hh.settings.limit)
+        return res
+
+    def near_check(*args, **kw):
+        res = real_near(*args, **kw)
+        res["whatif"] = daily(-.20, .15)
+        return res
+    monkeypatch.setattr(planner.K, "run_check", check)
+    monkeypatch.setattr(planner, "_near_check", near_check)
+    hh = schema.parse({"settings": {"limit": .15}, "accounts": [
+        {"name": "Brokerage", "type": "taxable", "holdings": [
+            {"symbol": "VOO", "shares": 100, "price": 600},
+            {"symbol": "VUSXX", "shares": 100_000}]}, SOON["accounts"][1]],
+        "keep": [{"account": "Brokerage", "symbol": "VOO", "at_least": 60_000}]},
+        today=th.TODAY)
+    res = plan(hh, market)
+    assert [(t["limit_used"], t["near_limit_used"], t["reachable"]) for t in res["tries"]] == [
+        (.15, .15, True), (pytest.approx(.144, abs=1e-3), pytest.approx(.099), False),
+        (pytest.approx(.144, abs=1e-3), .15, True)]
+    assert res["held"] == ["near"] and res["fell_back"]
+    assert res["limit_used"] == pytest.approx(.144, abs=1e-3)
+    assert res["near"]["limit_used"] == .15
+    assert worst(res["after"]) >= -res["limit_used"] - 1e-6
+    assert worst(res["near"]["after"]) >= -.15 - 1e-6
+    text = plan_report.markdown(res)
+    assert ("- **Limit used for solving: 14.4% for the household and 15.0% for Brokerage "
+            "(its limit itself).**") in text
+    assert ("Aiming the limit for Brokerage lower couldn't be met with these rules (a "
+            "holding you keep, for example), so the plan meets it by calendar years only") \
+        in text
+
+
+def test_a_large_miss_is_tried_once_more_at_the_floor(market, monkeypatch):
+    # what-if's daily data, made up here: the taxable account loses 5% whatever it
+    # holds, against its own 2% limit.  Aiming 3.1 points lower would go below zero;
+    # the planner tries 0.1% instead, and stops there because it can't go lower
+    real_near = planner._near_check
+
+    def near_check(*args, **kw):
+        res = real_near(*args, **kw)
+        res["whatif"] = daily(-.05, .02)
+        return res
+    monkeypatch.setattr(planner, "_near_check", near_check)
+    res = plan(soon_and_later({"near_term_limit": .02}), market)
+    # (a rounding miss on the household's side may add a try; the aim stays put)
+    near = [t["near_limit_used"] for t in res["tries"]]
+    assert near[0] == .02 and len(near) >= 2
+    assert near[1:] == [pytest.approx(.001)] * (len(near) - 1)
+    assert res["near"]["limit_used"] == pytest.approx(.001)
+    assert worst(res["near"]["after"]) >= -.001 - 1e-6
+
+
+def test_whole_years_are_not_read_as_a_percent():
+    assert soon_and_later({"horizon_years": 10}).settings.horizon_years == 10
+
+
+@pytest.mark.parametrize("text, value", [
+    ("none", schema.NO_LIMIT), (" No ", schema.NO_LIMIT), ("10", .1), ("12.5%", .125),
+    ("abc", None), ("", None)])
+def test_reading_a_limit_of_their_own(text, value):
+    got = cli._parse_near(text)
+    assert got is None if value is None else got == pytest.approx(value)
+
+
+def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path, monkeypatch,
+                                                               capsys):
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps({"settings": {"limit": .15}, **SOON}))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = []
+
+    def answer(prompt=""):
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+    monkeypatch.setattr("builtins.input", answer)
+    args = ["plan", str(path), "--out", str(tmp_path), "--no-whatif"]
+
+    def saved():
+        return json.loads((tmp_path / "household_plan.json").read_text())["near"]
+
+    # Enter twice: the file's 15%, and Brokerage follows it
+    answers[:] = ["", ""]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert out.count("Reading prices and fund data") == 1
+    assert "Brokerage is your taxable account. With only the" in out
+    assert "<- the household's limit" in out
+    assert "Planning with a 15% loss limit, Brokerage 15% on its own" in out
+    assert "Brokerage on its own: 2008 +2.8% -> -15.0%" in out
+    assert (saved()["limit"], saved()["set"]) == (.15, False)
+
+    # none: shown, not limited
+    answers[:] = ["", "none"]
+    assert cli.main(args) == 0
+    assert "Planning with a 15% loss limit, Brokerage with no limit of its own" in \
+        capsys.readouterr().out
+    assert (saved()["limit"], saved()["set"]) == (None, True)
+
+    # a wrong answer is asked again
+    answers[:] = ["", "abc", "5"]
+    assert cli.main(args) == 0
+    assert "Type a number between 0 and 100, such as 10 for 10%, or none." in \
+        capsys.readouterr().out
+    assert saved()["limit"] == .05
+
+    # --near-limit skips the question
+    answers[:] = [""]
+    assert cli.main(args + ["--near-limit", "10"]) == 0
+    assert "<- the household's limit" not in capsys.readouterr().out
+
+    # --limit skips only the first question: prices are read before the second
+    answers[:] = ["10"]
+    assert cli.main(args + ["--limit", "15"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("Reading prices and fund data") == 1
+    assert "Planning with a 15% loss limit, Brokerage 10% on its own" in out
+    assert saved()["limit"] == .1
+
+    # no answer: nothing planned
+    answers[:] = [""]
+    assert cli.main(args) == 1
+    assert "No limit given for your taxable accounts; nothing planned." in \
+        capsys.readouterr().err

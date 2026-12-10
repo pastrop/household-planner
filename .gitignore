@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Secrets
+.env
+
+# Your own household file, its reports and the download caches stay local
+household/private/
+household/.cache/
+household_check*.json
+household_check*.md
+household_plan*.json
+household_plan*.md
+# ...but not the design doc: on a Mac git ignores letter case, so the line above matches it
+!review/HOUSEHOLD_PLAN.md
+
+# what-if run files
+whatif_*.json
+whatif_*.md
