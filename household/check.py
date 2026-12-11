@@ -29,7 +29,7 @@ import pandas as pd
 
 from . import classify as C
 from . import tax as T
-from .schema import TAX_FREE_TYPES, Account, Holding, Household, InputError
+from .schema import NO_LIMIT, TAX_FREE_TYPES, Account, Holding, Household, InputError
 
 STRESS_YEARS = (2008, 2020, 2022)       # the same years as what-if's loss_floor
 MIN_COVERAGE = 0.90                     # a year with less data than this is not judged
@@ -386,9 +386,11 @@ def _stress(hh, positions, total_broker, total_your) -> dict[str, Any]:
                   / cov_b) if cov_b else None
         coverage = cov_y / total_your
         judged = coverage >= MIN_COVERAGE and your is not None
+        # no verdict without a limit for all accounts together ("none")
+        limited = hh.settings.limit < NO_LIMIT
         years.append({"year": y, "your_money": your, "broker": broker, "coverage": coverage,
                       "judged": judged,
-                      "within": (your >= -hh.settings.limit) if judged else None})
+                      "within": (your >= -hh.settings.limit) if judged and limited else None})
     by_account = []
     for a in hh.accounts:
         ps = [p for p in positions if p.account is a]
@@ -409,7 +411,7 @@ def _stress(hh, positions, total_broker, total_your) -> dict[str, Any]:
             "holdings": holding_rows,
             "worst_year": worst["year"] if worst else None,
             "worst": worst["your_money"] if worst else None,
-            "breaches": [x["year"] for x in judged if not x["within"]]}
+            "breaches": [x["year"] for x in judged if x["within"] is False]}
 
 
 def _tax(positions, s) -> dict[str, Any]:

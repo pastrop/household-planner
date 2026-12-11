@@ -9,9 +9,10 @@ limits you set, after tax.
   that hold them, the yearly tax on dividends and interest, and each holding's
   return after tax and inflation.
 - **`plan`** suggests trades across the accounts. A linear program (scipy)
-  raises the expected growth after tax while keeping the household, and
-  separately its taxable accounts, within your loss limits. It counts the tax
-  on every sale and shows each trade in dollars.
+  raises the expected growth after tax while keeping each group of accounts
+  within its own loss limit: one for the retirement accounts and one for the
+  taxable accounts, or one for all accounts together, or both. It counts the
+  tax on every sale and shows each trade in dollars.
 - **What cash and bond funds earn.** For a cash or bond fund, the planner
   estimates the yearly return from today's interest rates, not from what the
   fund paid out over the past 12 months. The estimate is the Treasury yield
@@ -38,7 +39,7 @@ uv sync
 uv run python -m household template household/private/household.json   # a file to fill in
 uv run python -m household check household/private/household.json
 uv run python -m household plan household/private/household.json
-uv run pytest                                                           # 211 tests, no network
+uv run pytest                                                           # 227 tests, no network
 ```
 
 `household/private/` is git-ignored, so your file and reports stay out of git.

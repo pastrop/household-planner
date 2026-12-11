@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from .check import STRESS_YEARS, _whatif_module
+from .schema import NO_LIMIT
 
 TYPE_LABEL = {"taxable": "taxable", "traditional": "traditional, tax due on withdrawal",
               "roth": "Roth", "hsa": "HSA"}
@@ -97,12 +98,17 @@ def markdown(res: dict[str, Any]) -> str:
     limit = s["limit"]
     push("# Household check")
     push("")
-    push(f"{res.get('source') or 'household file'} · {res['as_of']} · loss limit "
-         f"{pct(limit, digits=0)}"
-         + ("" if res.get("limit_given", True) else
-            " (the default: set settings.max_loss_in_one_year_all_accounts to your own)")
-         + f" in a calendar year, judged on your money. No trades are "
-         f"proposed; this is measurement only. Not tax advice.")
+    limited = limit < NO_LIMIT
+    push(f"{res.get('source') or 'household file'} · {res['as_of']} · "
+         + ((f"loss limit {pct(limit, digits=0)}"
+             + ("" if res.get("limit_given", True) else
+                " (the default: set settings.max_loss_in_one_year_all_accounts to your own)")
+             + " in a calendar year, judged on your money")
+            if limited else
+            "no loss limit for all accounts together (\"none\": the plan uses the limits "
+            "for your retirement and taxable accounts instead), so the losses below are "
+            "shown without a verdict")
+         + ". No trades are proposed; this is measurement only. Not tax advice.")
     push("")
 
     # ---- summary -----------------------------------------------------------
@@ -117,10 +123,11 @@ def markdown(res: dict[str, Any]) -> str:
     yrs = [y for y in st["years"]]
     parts = [f"{y['year']} {pct(y['your_money'], True)}" if y["judged"]
              else f"{y['year']} not judged ({pct(y['coverage'], digits=0)} data)" for y in yrs]
-    verdict = (f"outside the {pct(limit, digits=0)} limit in "
+    verdict = ("" if not limited else
+               f": outside the {pct(limit, digits=0)} limit in "
                f"{' and '.join(map(str, st['breaches']))}" if st["breaches"]
-               else f"within the {pct(limit, digits=0)} limit in every judged year")
-    push(f"- **Losses in past bad years:** {', '.join(parts)}: {verdict}.")
+               else f": within the {pct(limit, digits=0)} limit in every judged year")
+    push(f"- **Losses in past bad years:** {', '.join(parts)}{verdict}.")
     comp = res["companies"]["rows"]
     if comp:
         c = comp[0]
@@ -141,8 +148,9 @@ def markdown(res: dict[str, Any]) -> str:
     lf = ((wi.get("result") or {}).get("loss_floor") or {}) if wi.get("performed") else {}
     if lf.get("performed") and lf.get("worst_gross_annual_loss") is not None:
         push(f"- **What-if's daily-data check:** worst year {pct(lf['worst_gross_annual_loss'], True)} "
-             f"({lf.get('worst_year')}): "
-             f"{'within' if lf.get('organic_pass') else 'outside'} the limit.")
+             f"({lf.get('worst_year')})"
+             + (f": {'within' if lf.get('organic_pass') else 'outside'} the limit."
+                if limited else "."))
     push(f"- **Warnings:** {len(res['warnings'])}, listed at the end.")
     push("")
 
@@ -229,7 +237,8 @@ def markdown(res: dict[str, Any]) -> str:
     push("| Year | Your money | Broker's numbers | Data coverage | Within the limit? |")
     push("|---|---:|---:|---:|---|")
     for y in st["years"]:
-        ok = "—" if not y["judged"] else ("yes" if y["within"] else "**no**")
+        ok = ("—" if not y["judged"] or y["within"] is None
+              else ("yes" if y["within"] else "**no**"))
         push(f"| {y['year']} | {pct(y['your_money'], True)} | {pct(y['broker'], True)} | "
              f"{pct(y['coverage'], digits=0)} | {ok} |")
     push("")

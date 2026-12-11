@@ -584,6 +584,22 @@ Each phase ends with tests passing and a short README section with results.
   - this is a goal you set for a group of accounts, not another rule: every
     stock fund is still assumed to return 7%. Replacing that with each fund's
     history is being tried separately before it goes into the planner.
+- **Changed after comparing two runs** (2026-12-10) at taxable-account limits
+  of 1% and 5%. With one household-wide limit, the household lost the same in
+  2008 in both: the looser taxable limit only moved stocks out of the 401(k),
+  and the retirement accounts' own loss was a number nobody had set:
+  - the retirement accounts (every account that isn't taxable or under the
+    taxable accounts' limit, unless the file lists others) can have a loss
+    limit of their own, judged on their own money. `plan` shows the plan at
+    5% to 30% for them and asks; `--retirement-limit` skips the question;
+  - the limit for all accounts together may be "none". Each group's own limit
+    then sets its risk, and one group's limit doesn't change the other
+    group's trades. The template writes "none" for all accounts and 10% for
+    each group. An account under neither limit has no limit at all, and the
+    report says so;
+  - the report shows the retirement accounts' losses and the plan at other
+    limits for them; "Other loss limits" is shown only when there is a limit
+    for all accounts together.
 
 **H3. Wash sales and realising losses.** About 300 lines plus tests.
 - **Builds:**
