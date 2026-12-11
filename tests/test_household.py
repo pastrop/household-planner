@@ -693,7 +693,11 @@ def test_percents_are_read_and_checked(value, read, problem):
     ("near_term_limit",
      'settings.near_term_limit: must be below 100%; write "none" for no limit of their own'),
     ("max_loss_in_one_year_all_accounts",
-     "settings.max_loss_in_one_year_all_accounts: must be below 100%"),
+     'settings.max_loss_in_one_year_all_accounts: must be below 100%; write "none" for no '
+     'limit for all accounts together'),
+    ("max_loss_in_one_year_retirement_accounts",
+     'settings.max_loss_in_one_year_retirement_accounts: must be below 100%; write "none" '
+     'for no limit of their own'),
     ("tax_rate_on_traditional_ira_and_401k_withdrawals",
      "settings.tax_rate_on_traditional_ira_and_401k_withdrawals: must be below 100%"),
     ("share_of_foreign_dividends_that_are_qualified", None)])

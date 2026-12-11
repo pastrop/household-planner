@@ -41,7 +41,8 @@ _IRA_NAME = re.compile(r"\bira\b|\brollover\b", re.I)
 CASH_SYMBOLS = frozenset({"CASH", "$CASH", "USD"})
 # Share counts may differ from the purchase total by rounding in a broker export.
 SHARE_TOLERANCE = 0.001
-# settings.near_term_limit written "none": the accounts have no loss limit of their own
+# a loss limit written "none": no limit for all accounts together, or for a group of
+# accounts on its own (the taxable accounts, the retirement accounts)
 NO_LIMIT = 1.0
 # Settings that may be all of it, written "100%".  A loss limit, a tax rate or
 # inflation must be below 100%: a 100% loss limit is no limit at all ("none").
@@ -62,7 +63,9 @@ class InputError(ValueError):
 
 @dataclass
 class Settings:
-    limit: float = 0.10                 # loss limit for one calendar year; `plan` needs it set
+    limit: float = 0.10                 # loss limit for one calendar year, all accounts
+                                        # together; `plan` needs it set; NO_LIMIT ("none"
+                                        # in the file): none, each group has its own
     federal_income: float = 0.24        # interest, short-term gains, non-qualified dividends
     federal_gains: float = 0.15         # long-term gains, qualified dividends
     state: float = 0.05                 # all income except US Treasury interest
@@ -84,6 +87,12 @@ class Settings:
                                             # in a calendar year; None ("same as all
                                             # accounts" in the file): the same as limit;
                                             # NO_LIMIT ("none" in the file): no limit of their own
+    retirement_accounts: list[str] | None = None  # planner: accounts whose money is for
+                                                  # later; None: every account that isn't
+                                                  # taxable or under the taxable limit
+    retirement_limit: float | None = None   # planner: the most those accounts may lose
+                                            # together in a calendar year; None (left out)
+                                            # or NO_LIMIT ("none"): no limit of their own
 
     def __post_init__(self):
         if self.withdrawal_tax is None:
@@ -133,7 +142,28 @@ class Household:
     keep: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)   # found while reading the file
     source: str | None = None
-    limit_given: bool = False           # the file (or --limit) set the loss limit
+    limit_given: bool = False           # the file (or --limit) set the all-accounts
+                                        # loss limit, a number or "none"
+
+
+def near_term_names(s: Settings, accounts: list[Account]) -> list[str]:
+    """The accounts under the taxable accounts' limit, in the file's order: every
+    taxable account, unless the file lists others."""
+    want = ([a.name for a in accounts if a.taxable] if s.near_term_accounts is None
+            else s.near_term_accounts)
+    return [a.name for a in accounts if a.name in set(want)]
+
+
+def retirement_names(s: Settings, accounts: list[Account]) -> list[str]:
+    """The accounts under the retirement accounts' limit, in the file's order: every
+    account that isn't taxable and isn't under the taxable accounts' limit (IRAs,
+    401(k)s, Roth accounts, HSAs), unless the file lists others."""
+    if s.retirement_accounts is None:
+        near = set(near_term_names(s, accounts))
+        want = [a.name for a in accounts if not a.taxable and a.name not in near]
+    else:
+        want = s.retirement_accounts
+    return [a.name for a in accounts if a.name in set(want)]
 
 
 # --------------------------------------------------------------------------
@@ -143,6 +173,8 @@ class Household:
 # names on the left, which older files used and which are still read.
 SETTING_NAMES = {
     "limit": "max_loss_in_one_year_all_accounts",
+    "retirement_limit": "max_loss_in_one_year_retirement_accounts",
+    "retirement_accounts": "retirement_accounts_limit_applies_to",
     "near_term_limit": "max_loss_in_one_year_taxable_accounts",
     "near_term_accounts": "taxable_accounts_limit_applies_to",
     "federal_income": "federal_income_tax_bracket",
@@ -172,6 +204,11 @@ CONTRIBUTION_NAMES = {"amount": "dollars_each_time", "every": "how_often"}
 KEEP_NAMES = {"at_least": "keep_at_least_dollars"}
 # words the file may use instead of a number
 ALL_TAXABLE = "all taxable accounts"        # taxable_accounts_limit_applies_to
+ALL_RETIREMENT = "all retirement accounts"  # retirement_accounts_limit_applies_to
+# the loss limits that may be "none", and what "none" means for each
+NONE_MEANS = {"limit": "no limit for all accounts together",
+              "near_term_limit": "no limit of their own",
+              "retirement_limit": "no limit of their own"}
 SAME_AS_TODAY = "same as today"             # target_international_share_of_stocks
 SAME_AS_ALL = "same as all accounts"        # max_loss_in_one_year_taxable_accounts
 HOW_OFTEN = {"monthly": "month", "month": "month", "yearly": "year", "annually": "year",
@@ -312,18 +349,22 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
             yes = _yes_no(v, setting(k), problems)
             if yes is not None:
                 s_kwargs[k] = yes
-        elif k == "near_term_accounts":
-            if word == ALL_TAXABLE:
+        elif k in ("near_term_accounts", "retirement_accounts"):
+            every, example = ((ALL_TAXABLE, '["Brokerage"]') if k == "near_term_accounts"
+                              else (ALL_RETIREMENT, '["401(k)"]'))
+            if word == every:
                 continue                                # the default
             if isinstance(v, list):
                 s_kwargs[k] = [str(x).strip() for x in v]
             else:
-                problems.append(f'{setting(k)}: give "{ALL_TAXABLE}", a list of account '
-                                f'names such as ["Brokerage"], or [] for none')
+                problems.append(f'{setting(k)}: give "{every}", a list of account '
+                                f'names such as {example}, or [] for none')
         elif word == SAME_AS_ALL and k == "near_term_limit":
             s_kwargs[k] = None                      # follows the household's limit
-        elif word == "none" and k in ("near_term_limit", "company_cap"):
-            s_kwargs[k] = NO_LIMIT if k == "near_term_limit" else None
+        elif word == "none" and k in NONE_MEANS:
+            s_kwargs[k] = NO_LIMIT                  # a loss limit: none
+        elif word == "none" and k == "company_cap":
+            s_kwargs[k] = None
         elif word == SAME_AS_TODAY and k == "international_share":
             s_kwargs[k] = None
         elif k == "expected_returns":
@@ -350,12 +391,12 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
                 s_kwargs[k] = x
             elif pct and x <= 1.0:
                 problems.append(f"{setting(k)}: must be below 100%"
-                                + ('; write "none" for no limit of their own'
-                                   if k == "near_term_limit" else ""))
+                                + (f'; write "none" for {NONE_MEANS[k]}'
+                                   if k in NONE_MEANS else ""))
             else:
                 problems.append(_too_big(v, x, setting(k))
-                                + (', or "none" for no limit of their own'
-                                   if k == "near_term_limit" and not pct else ""))
+                                + (f', or "none" for {NONE_MEANS[k]}'
+                                   if k in NONE_MEANS and not pct else ""))
     settings = Settings(**s_kwargs)
 
     accounts: list[Account] = []
@@ -423,9 +464,16 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
                 acct.recent_buys.append({"symbol": sym, "date": d, "shares": sh})
         accounts.append(acct)
 
-    for n in settings.near_term_accounts or []:
-        if n not in names:
-            problems.append(f"{setting('near_term_accounts')}: no account named '{n}'")
+    for k in ("near_term_accounts", "retirement_accounts"):
+        for n in getattr(settings, k) or []:
+            if n not in names:
+                problems.append(f"{setting(k)}: no account named '{n}'")
+    both = [n for n in retirement_names(settings, accounts)
+            if n in near_term_names(settings, accounts)]
+    if both and (settings.retirement_limit or NO_LIMIT) < NO_LIMIT:
+        warnings.append(f"settings: {', '.join(both)} {'is' if len(both) == 1 else 'are'} "
+                        f"under both {setting('near_term_accounts')} and "
+                        f"{setting('retirement_accounts')}; both limits apply")
 
     keep_name = top_written.get("keep", TOP_NAMES["keep"])
     keep: list[dict[str, Any]] = []
@@ -528,17 +576,21 @@ def _pct(x: float) -> str:
     return f"{x * 100:g}%"
 
 
-# Every setting but the what-if checks' horizon, at its default, so that nothing
-# the plan or the check uses is hidden.  That includes both loss limits, on
-# purpose: the file shows them, `plan` still asks for both in a terminal and
-# prints the ones it plans with, and a file without them still stops with "set
-# your loss limit first".  The taxable accounts' limit stays at its own value
-# when the all-accounts limit changes, since that money may be needed soon;
-# "same as all accounts" makes it follow instead.
+# Every setting but the what-if checks' horizon, so that nothing the plan or the
+# check uses is hidden.  That includes all three loss limits, on purpose: the file
+# shows them, `plan` still asks for the ones in use in a terminal and prints the
+# ones it plans with, and a file without the all-accounts line still stops with
+# "set your loss limit first".  The template gives the retirement accounts and the
+# taxable accounts a limit each and the household none: the two hold money for
+# different times, so each gets its own limit, and neither moves when the other
+# changes.  A number for all accounts together (and "none" for the other two) plans
+# the household as one pool instead.
 _DEFAULTS = Settings()
 TEMPLATE: dict[str, Any] = {
     "settings": {
-        "max_loss_in_one_year_all_accounts": _pct(_DEFAULTS.limit),
+        "max_loss_in_one_year_all_accounts": "none",
+        "max_loss_in_one_year_retirement_accounts": _pct(_DEFAULTS.limit),
+        "retirement_accounts_limit_applies_to": ALL_RETIREMENT,
         "max_loss_in_one_year_taxable_accounts": _pct(_DEFAULTS.limit),
         "taxable_accounts_limit_applies_to": ALL_TAXABLE,
         "federal_income_tax_bracket": _pct(_DEFAULTS.federal_income),

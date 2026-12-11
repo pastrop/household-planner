@@ -357,17 +357,26 @@ def test_plan_needs_your_loss_limit(market, tmp_path, monkeypatch, capsys):
     assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .1
 
 
-def test_template_states_both_loss_limits(tmp_path):
+def test_template_states_every_loss_limit(tmp_path):
     p = str(tmp_path / "household.json")
     schema.write_template(p)
     with open(p) as f:
         raw = json.load(f)["settings"]
-    assert raw["max_loss_in_one_year_all_accounts"] == "10%"
+    # a limit for each group of accounts, none for the household as a whole
+    assert list(raw)[:5] == ["max_loss_in_one_year_all_accounts",
+                             "max_loss_in_one_year_retirement_accounts",
+                             "retirement_accounts_limit_applies_to",
+                             "max_loss_in_one_year_taxable_accounts",
+                             "taxable_accounts_limit_applies_to"]
+    assert raw["max_loss_in_one_year_all_accounts"] == "none"
+    assert raw["max_loss_in_one_year_retirement_accounts"] == "10%"
+    assert raw["retirement_accounts_limit_applies_to"] == "all retirement accounts"
     assert raw["max_loss_in_one_year_taxable_accounts"] == "10%"
     assert raw["target_international_share_of_stocks"] == "same as today"
     hh = schema.load(p, today=th.TODAY)
     s = hh.settings
-    assert hh.limit_given and s.limit == pytest.approx(.10)
+    assert hh.limit_given and s.limit == schema.NO_LIMIT
+    assert s.retirement_limit == pytest.approx(.10) and s.retirement_accounts is None
     assert s.near_term_limit == pytest.approx(.10) and s.near_term_accounts is None
     assert s.international_share is None and s.company_cap is None
 
@@ -918,3 +927,258 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert cli.main(args) == 1
     assert "No limit given for your taxable accounts; nothing planned." in \
         capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# the retirement accounts' own limit, and none for the household as a whole
+# --------------------------------------------------------------------------
+def apart(retirement=.15, taxable=.02, **settings):
+    """SOON with no limit for all accounts together: the IRA and the Brokerage
+    account each with a limit of their own."""
+    return soon_and_later({"limit": "none", "retirement_limit": retirement,
+                           "near_term_limit": taxable, **settings})
+
+
+@pytest.fixture(scope="module")
+def separate(market):
+    return plan(apart(), market)
+
+
+def test_each_group_has_its_own_limit_and_the_household_none(separate):
+    res = separate
+    assert (res["limit"], res["limit_used"], res["limit_table"]) == (None, None, [])
+    r, n = res["retirement"], res["near"]
+    assert (r["kind"], r["accounts"], r["limit"], r["set"], r["reachable"]) == (
+        "retirement", ["IRA"], .15, True, True)
+    assert -.15 - 1e-6 <= worst(r["after"]) < -.149      # the IRA uses its room
+    assert -.02 - 1e-6 <= worst(n["after"]) < -.018
+    # the household's loss is whatever the two groups add up to
+    assert worst(n["after"]) > worst(res["after"]) > worst(r["after"])
+    assert res["no_limit_accounts"] == [] and res["other_accounts"] is None
+    # the IRA's table: 5% to 30% and none; the Brokerage account's: 1% to 5% and none,
+    # with no household row
+    assert [(x["limit"], x["yours"]) for x in res["retirement_table"]] == [
+        (.05, False), (.10, False), (.15, True), (.20, False), (.25, False), (.30, False),
+        (None, False)]
+    shares = [x["retirement"]["stocks_share"] for x in res["retirement_table"]]
+    assert shares == sorted(shares) and shares[-1] == pytest.approx(1.0)
+    assert [x["limit"] for x in res["near_table"]] == [.01, .02, .03, .04, .05, None]
+    assert not any(x["household"] for x in res["near_table"])
+    (agg,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "AGG")]
+    assert agg["reason"] == "keeps IRA within its own 15% limit"
+    (spym,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "SPYM")]
+    assert spym["reason"] == ("uses the room left under the 15% limit for IRA, at no tax "
+                              "cost in this account")
+
+
+def test_one_groups_limit_doesnt_move_the_other(market, separate):
+    def ira(res):
+        return {t["symbol"]: round(t["dollars"]) for t in res["trades"]
+                if t["account"] == "IRA"}
+    for taxable in (.05, "none"):
+        other = plan(apart(taxable=taxable), market)
+        assert ira(other) == ira(separate)
+    looser = plan(apart(retirement=.25), market)
+    assert ({t["symbol"]: round(t["dollars"]) for t in looser["trades"]
+             if t["account"] == "Brokerage"}
+            == {t["symbol"]: round(t["dollars"]) for t in separate["trades"]
+                if t["account"] == "Brokerage"})
+    assert looser["retirement"]["after"]["mix"]["stocks"]["your_share"] > \
+        separate["retirement"]["after"]["mix"]["stocks"]["your_share"]
+
+
+def test_the_report_without_a_household_limit(separate):
+    text = plan_report.markdown(separate)
+    assert ("no loss limit for all accounts together (your setting): each group of accounts "
+            "below has its own") in text
+    assert ("IRA, your retirement account, has a limit of its own: 15% (your setting). "
+            "Brokerage, your taxable account, has a limit of its own: 2% (your setting).") in text
+    assert ": no limit for all accounts together." in text
+    assert "- **IRA on its own:** 2008 +2.8% → -15.0%" in text
+    assert "| Year | Before | After |\n|---|---:|---:|\n" in text     # no verdict column
+    assert "| Year | IRA: before | after | Brokerage: before | after |" in text
+    assert "## Other loss limits" not in text
+    assert "## Other limits for IRA" in text and "## Other limits for Brokerage" in text
+    assert "| 15% (yours) | 50.7% | -15.0% (2008) |" in text
+    assert "settings.max_loss_in_one_year_retirement_accounts in the household file" in text
+    assert "(see Other limits for IRA and Other limits for Brokerage)" in text
+    assert ("Your limits set how much: IRA, with 50.7% of its money in stocks, would have "
+            "lost 15.0% in 2008, against its 15% limit;") in text
+    assert ("each year's loss stays within its limit: for IRA on its own (15%) and for "
+            "Brokerage on its own (2%)") in text
+
+
+def test_an_account_with_no_limit_at_all(market):
+    # the IRA under no group: no limit at all, so the plan puts it all in stocks
+    res = plan(apart(retirement_accounts=[]), market)
+    assert res["retirement"] is None and res["retirement_table"] == []
+    assert res["no_limit_accounts"] == ["IRA"]
+    assert buys(res, "IRA") == {"SPYM"}
+    (spym,) = [t for t in res["trades"] if (t["account"], t["action"]) == ("IRA", "buy")]
+    assert spym["reason"].startswith("this account has no loss limit")
+    assert "IRA has no loss limit at all" in plan_report.markdown(res)
+    # "none" for the retirement accounts: the same plan, and their table to choose from
+    none = plan(apart(retirement="none"), market)
+    assert none["no_limit_accounts"] == ["IRA"] and buys(none, "IRA") == {"SPYM"}
+    r = none["retirement"]
+    assert (r["limit"], r["limit_used"], r["set"]) == (None, None, False)
+    assert [(x["limit"], x["yours"]) for x in none["retirement_table"]][-2:] == [
+        (.30, False), (None, True)]
+    assert "IRA, your retirement account, has no limit of its own (your choice)." in \
+        plan_report.markdown(none)
+
+
+def test_no_limit_anywhere_plans_nothing(market):
+    with pytest.raises(planner.PlanError, match="no loss limit is set"):
+        plan(soon_and_later({"limit": "none"}), market)
+
+
+def test_a_retirement_limit_beside_the_household_limit(market, soon):
+    res = plan(soon_and_later({"retirement_limit": .12}), market)
+    r = res["retirement"]
+    assert (r["limit"], r["set"]) == (.12, True)
+    assert worst(r["after"]) >= -.12 - 1e-6 and worst(res["after"]) >= -.15 - 1e-6
+    # the IRA holds fewer stocks than with the household's limit alone
+    assert r["after"]["mix"]["stocks"]["your_share"] < \
+        soon["near"]["rest"]["after"]["mix"]["stocks"]["your_share"]
+    # it keeps its 12% in every row of the other loss limits
+    assert all(x["retirement"]["worst"] >= -.12 - 1e-6 for x in res["limit_table"])
+    text = plan_report.markdown(res)
+    assert "IRA keeps its own limit of 12% in every row." in text
+    assert "| Loss limit | Your money in stocks | Worst past year | Loss in that year | " \
+           "IRA: worst year | Brokerage: worst year |" in text
+    assert ("the household's 15% limit still holds. The same rules, solved again with only "
+            "this limit changed:") in text
+    # a looser limit for the IRA than the household's still counts on its own money
+    assert plan(soon_and_later({"retirement_limit": .5}), market)["retirement"]["limit"] == .5
+
+
+def test_the_retirement_accounts_are_every_account_not_taxable():
+    hh = schema.parse({"settings": {"limit": "none", "retirement_limit": .2}, "accounts": [
+        {"name": "Joint", "type": "taxable", "holdings": [{"symbol": "VTI", "shares": 1}]},
+        {"name": "Roth", "type": "roth", "holdings": [{"symbol": "VTI", "shares": 1}]},
+        {"name": "HSA", "type": "hsa", "holdings": [{"symbol": "VTI", "shares": 1}]},
+        {"name": "401(k)", "type": "401k", "holdings": [{"symbol": "VTI", "shares": 1}]}]},
+        today=th.TODAY)
+    assert planner.retirement(hh)["accounts"] == ["Roth", "HSA", "401(k)"]
+    # an account listed under the taxable limit isn't a retirement account too
+    hh.settings.near_term_accounts = ["Joint", "HSA"]
+    assert planner.retirement(hh)["accounts"] == ["Roth", "401(k)"]
+    hh.settings.retirement_accounts = ["401(k)"]
+    assert planner.retirement(hh)["label"] == "401(k)"
+    # no limit of their own: no group
+    hh.settings.retirement_limit = schema.NO_LIMIT
+    assert planner.retirement(hh) is None
+
+
+@pytest.mark.parametrize("settings, problem", [
+    ({"retirement_accounts": "IRA"},
+     'settings.retirement_accounts: give "all retirement accounts", a list of account names'),
+    ({"retirement_accounts": ["Ira"]}, "settings.retirement_accounts: no account named 'Ira'"),
+    ({"retirement_limit": 12}, "settings.retirement_limit: 12 looks like a percent"),
+    ({"limit": 1}, 'settings.limit: 1 looks like a percent; write 15% as "15%", or "none" for '
+                   'no limit for all accounts together')])
+def test_retirement_settings_are_checked(settings, problem):
+    with pytest.raises(schema.InputError) as e:
+        soon_and_later(settings)
+    assert any(p.startswith(problem) for p in e.value.problems)
+
+
+def test_an_account_under_both_limits_is_named():
+    hh = soon_and_later({"retirement_accounts": ["IRA", "Brokerage"], "retirement_limit": .2})
+    assert hh.warnings == ["settings: Brokerage is under both "
+                           "settings.taxable_accounts_limit_applies_to and "
+                           "settings.retirement_accounts; both limits apply"]
+    # without a limit of their own the list limits nothing: no warning
+    assert soon_and_later({"retirement_accounts": ["IRA", "Brokerage"]}).warnings == []
+
+
+def test_the_check_without_a_household_limit(market):
+    res = planner.K.run_check(apart(), market, today=th.TODAY, with_whatif=False,
+                              chains=th.CHAINS)
+    assert [y["within"] for y in res["stress"]["years"]] == [None, None, None]
+    assert res["stress"]["breaches"] == []
+    text = render.markdown(res)
+    assert "no loss limit for all accounts together" in text
+    assert "| 2008 | +2.8% | +2.8% | 100% | — |" in text
+
+
+def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps({"settings": {
+        "max_loss_in_one_year_all_accounts": "none",
+        "max_loss_in_one_year_retirement_accounts": "15%",
+        "max_loss_in_one_year_taxable_accounts": "2%"}, **SOON}))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = []
+
+    def answer(prompt=""):
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+    monkeypatch.setattr("builtins.input", answer)
+    args = ["plan", str(path), "--out", str(tmp_path), "--no-whatif"]
+
+    def saved():
+        return json.loads((tmp_path / "household_plan.json").read_text())
+
+    # "none" for all accounts: no household question; Enter twice keeps the file's
+    answers[:] = ["", ""]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "The loss limit is the most your money may lose" not in out
+    assert out.count("Reading prices and fund data") == 1
+    assert "IRA is your retirement account: money for later" in out
+    assert "    15%   50.8%" in out and "<- household file" in out
+    assert "Brokerage is your taxable account: money you may need within a few years" in out
+    assert "Planning with no limit for all accounts together, IRA 15% on its own, " \
+           "Brokerage 2% on its own" in out
+    assert "IRA on its own: 2008 +2.8% -> -15.0%" in out
+    assert (saved()["limit"], saved()["retirement"]["limit"], saved()["near"]["limit"]) == (
+        None, .15, .02)
+
+    # answers: 20% for the IRA, none for Brokerage
+    answers[:] = ["20", "none"]
+    assert cli.main(args) == 0
+    assert "Planning with no limit for all accounts together, IRA 20% on its own, " \
+           "Brokerage with no limit of its own" in capsys.readouterr().out
+    assert (saved()["retirement"]["limit"], saved()["near"]["limit"]) == (.2, None)
+
+    # --retirement-limit skips its question, not the next one
+    answers[:] = ["3"]
+    assert cli.main(args + ["--retirement-limit", "10"]) == 0
+    out = capsys.readouterr().out
+    assert "IRA is your retirement account" not in out
+    assert out.count("Reading prices and fund data") == 1
+    assert (saved()["retirement"]["limit"], saved()["near"]["limit"]) == (.1, .03)
+
+    # no answer: nothing planned
+    answers[:] = []
+    assert cli.main(args) == 1
+    assert "No limit given for your retirement accounts; nothing planned." in \
+        capsys.readouterr().err
+
+
+def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monkeypatch,
+                                                          capsys):
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps({"settings": {"limit": .15}, **SOON}))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = ["none", "12", ""]
+    monkeypatch.setattr("builtins.input", lambda prompt="": answers.pop(0))
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
+    out = capsys.readouterr().out
+    assert "Write none to set your retirement accounts and your taxable accounts a limit" in out
+    assert "Planning with no limit for all accounts together, IRA 12% on its own, " \
+           "Brokerage with no limit of its own" in out
+    # the same from the command line
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif", "--limit",
+                     "none", "--retirement-limit", "12", "--near-limit", "4"]) == 0
+    assert "Planning with no limit for all accounts together, IRA 12% on its own, " \
+           "Brokerage 4% on its own" in capsys.readouterr().out

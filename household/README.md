@@ -44,9 +44,10 @@ The report goes next to the input file as `household_check.md` and
 git-ignored.
 
 Options for `check`:
-- `--limit 15` sets the loss limit (15, 15% and 0.15 all mean 15%). If
-  neither the file nor `--limit` sets one, `check` uses 10% and says so in the
-  report;
+- `--limit 15` sets the loss limit for all accounts together (15, 15% and 0.15
+  all mean 15%; `none` for no limit, so the losses are shown without a verdict).
+  If neither the file nor `--limit` sets one, `check` uses 10% and says so in
+  the report;
 - `--no-whatif` skips what-if's daily-data checks;
 - `--refresh` ignores the cache in `household/.cache/` (prices and today's
   interest rates are kept 1 day, fund data 7 days).
@@ -92,7 +93,9 @@ accounts after the tax due when the money comes out: at 29%, $100,000 in a
 
 | Field | In the template | What it means |
 |---|---|---|
-| `max_loss_in_one_year_all_accounts` | `"10%"` | The most all your accounts together may lose in a calendar year like 2008, 2020 or 2022, counted on your money. The check says whether today's holdings stay within it, and the plan stays within it. `plan` asks for it each time; Enter keeps this value. |
+| `max_loss_in_one_year_all_accounts` | `"none"` | The most all your accounts together may lose in a calendar year like 2008, 2020 or 2022, counted on your money, such as `"10%"`. `"none"` means no limit for all accounts together: the two limits below set the risk instead, each for its own group of accounts. With a number, the check says whether today's holdings stay within it, and the plan stays within it; `plan` asks for it each time, and Enter keeps this value. |
+| `max_loss_in_one_year_retirement_accounts` | `"10%"` | The same limit for your retirement accounts together, counted on their own money. `"none"` (or leaving the line out) means they have no limit of their own. Plan only; `plan` asks for it when the line is in the file or the all-accounts limit is `"none"`. |
+| `retirement_accounts_limit_applies_to` | `"all retirement accounts"` | Which accounts the line above covers: every account that isn't taxable and isn't under the taxable accounts' limit (IRAs, 401(k)s, Roth accounts, HSAs), a list of account names such as `["401(k)"]`, or `[]` for none. Plan only. |
 | `max_loss_in_one_year_taxable_accounts` | `"10%"` | The same limit for your taxable accounts together, counted on their own money. `"none"` means they have no limit of their own. `"same as all accounts"` makes it follow the all-accounts limit, as leaving the line out does. Plan only; `plan` asks for it too. |
 | `taxable_accounts_limit_applies_to` | `"all taxable accounts"` | Which accounts the line above covers: every taxable account, a list of account names such as `["Brokerage"]`, or `[]` for none. Plan only. |
 | `federal_income_tax_bracket` | `"24%"` | Your federal rate on interest, non-qualified dividends and short-term gains (held a year or less). |
@@ -173,6 +176,8 @@ new name, and giving both names for one thing is an error:
 | Earlier name | Name now |
 |---|---|
 | `limit` | `max_loss_in_one_year_all_accounts` |
+| `retirement_limit` | `max_loss_in_one_year_retirement_accounts` |
+| `retirement_accounts` | `retirement_accounts_limit_applies_to` |
 | `near_term_limit` | `max_loss_in_one_year_taxable_accounts` |
 | `near_term_accounts` | `taxable_accounts_limit_applies_to` |
 | `federal_income` | `federal_income_tax_bracket` |
@@ -477,7 +482,10 @@ figure beside it.
 chooses what to sell (in a taxable account, which purchases) and what to buy
 with the money, so that:
 - the household's loss on your money in each of 2008, 2020 and 2022 stays
-  within the limit you set;
+  within the limit you set for all accounts together, if you set one;
+- the loss on your retirement accounts together (or the accounts the file
+  lists under `retirement_accounts_limit_applies_to`) stays within a limit of
+  their own, `max_loss_in_one_year_retirement_accounts`, if you set one;
 - the loss on your taxable accounts together (or the accounts the file lists
   under `taxable_accounts_limit_applies_to`) stays within a limit of their own,
   `max_loss_in_one_year_taxable_accounts`;
@@ -500,7 +508,9 @@ uv run python -m household plan household/private/household.json --tax-budget 50
 
 Before it plans, `plan` shows the plan at several loss limits and asks for
 yours (see "The loss limit is your choice" below). Then it does the same for
-your taxable accounts (see "The loss limit for your taxable accounts").
+your retirement accounts, when they have a limit of their own (see "A limit
+for each group, none for the household"), and for your taxable accounts (see
+"The loss limit for your taxable accounts").
 
 The report goes next to the input file as `household_plan.md` and
 `household_plan.json`; both are git-ignored. It has:
@@ -512,8 +522,8 @@ The report goes next to the input file as `household_plan.md` and
   limit;
 - what each sale is worth: the expected gain it adds over 10 years, after the
   yearly tax, less the tax due now, compared with the best plan that keeps the
-  holding; or "needed for your loss limit" (or the limit for your taxable
-  accounts) when no plan that keeps it is within the limit. When keeping it
+  holding; or "needed for your loss limit" (or the limit for your retirement
+  or taxable accounts) when no plan that keeps it is within the limit. When keeping it
   would mean selling another holding instead, the report names that holding:
   the other sale counts $1,000 too, so such a sale can be worth less than
   $1,000 and still be made;
@@ -524,7 +534,10 @@ The report goes next to the input file as `household_plan.md` and
 - the expected gain a year on your money, before and after;
 - the plan again at loss limits of 5%, 10%, 15% and 20% (and yours): stocks,
   the loss in the worst past year in percent and dollars, the expected gain a
-  year and the tax due now;
+  year and the tax due now (only with a limit for all accounts together);
+- the losses of your retirement accounts on their own, and the plan again at
+  other limits for them (5% to 30% in 5% steps, yours and none), when they
+  have a limit of their own or the household has none;
 - the losses of your taxable accounts on their own, and of your other
   accounts, before and after; and the plan again at other limits for the
   taxable accounts (1% to 5% in 1% steps, the household's limit, yours and
@@ -536,7 +549,10 @@ The report goes next to the input file as `household_plan.md` and
 - the plan again with stocks returning 5% and 9% a year.
 
 Options for `plan`:
-- `--limit 15` sets the loss limit and skips the question;
+- `--limit 15` sets the loss limit for all accounts together (`none` for no
+  limit) and skips the question;
+- `--retirement-limit 20` sets the limit for your retirement accounts (`none`
+  for no limit of their own) and skips that question;
 - `--near-limit 10` sets the limit for your taxable accounts (`none` for no
   limit of their own) and skips that question;
 - `--tax-budget 5000` caps the tax due now, in dollars. The report then also
@@ -566,13 +582,14 @@ Your loss limit, e.g. 10 for 10% [Enter: 15% from the household file]: 12.5
 Planning with a 12.5% loss limit ...
 ```
 
-Enter keeps the file's limit; 10, 10% and 0.10 all mean 10%. A wrong answer
-is asked again. `--limit` skips the question, and so does running `plan`
-without a terminal, for example from a script; it then uses
-`max_loss_in_one_year_all_accounts` from the file. The template sets it and
-`max_loss_in_one_year_taxable_accounts` to 10%, so the file always shows both
-limits; `plan` still asks for both. The taxable accounts keep their 10% if you
-change the all-accounts limit; write `"same as all accounts"` to make it follow.
+Enter keeps the file's limit; 10, 10% and 0.10 all mean 10%, and none means
+no limit for all accounts together (see "A limit for each group, none for the
+household"). A wrong answer is asked again. `--limit` skips the question, and
+so does running `plan` without a terminal, for example from a script; it then
+uses `max_loss_in_one_year_all_accounts` from the file. A file with `"none"`
+there isn't asked this question: it has chosen a limit for each group instead,
+as the template does. The taxable accounts keep their own limit if you change
+the all-accounts limit; write `"same as all accounts"` to make it follow.
 
 These numbers are for calendar years, before rounding to whole shares. The
 report repeats the table after planning, with each limit aimed as far below
@@ -590,6 +607,72 @@ For the same household (fixed data, $869,500 of your money):
 Going from 15% to 10% gives up $3,545 of expected gain a year to lose $43,414
 less in a year like 2008, and costs $5,957 of tax now because the taxable
 account has to sell stocks with gains.
+
+### A limit for each group, none for the household
+
+Your retirement accounts and your taxable accounts hold money for different
+times. The retirement money is for later, with years to recover from a bad
+year; the taxable money you may need within a few years. With one limit for
+all accounts together, a looser limit for the taxable accounts mostly moves
+stocks out of the retirement accounts, and the household's risk stays where
+the one limit put it. So the template has no limit for all accounts together
+and a limit for each group:
+
+```json
+"max_loss_in_one_year_all_accounts": "none",
+"max_loss_in_one_year_retirement_accounts": "10%",
+"retirement_accounts_limit_applies_to": "all retirement accounts",
+"max_loss_in_one_year_taxable_accounts": "10%",
+"taxable_accounts_limit_applies_to": "all taxable accounts",
+```
+
+Each limit is judged on its group's own money, and neither changes when the
+other does. The retirement accounts are every account that isn't taxable and
+isn't under the taxable accounts' limit: IRAs, 401(k)s, Roth accounts and
+HSAs. `plan` skips the household's question and asks for the retirement
+accounts' limit, then for the taxable accounts'. For the made-up household
+of the next section ($100,000 of cash in a taxable account, $400,000 in a
+traditional IRA), with 15% and 2% in the file (fixed data, from the tests):
+
+```text
+IRA is your retirement account: money for later, with years to recover from a bad one.
+With no limit for all accounts together, this limit sets how much of it goes
+into stocks. The plan at a few limits for IRA (calendar years only):
+
+   Limit  Stocks  Worst year and its loss        Household gain a year  Tax due now
+      5%   21.5%  2022: -5.0% ($14,200)                        $17,025           $0
+     10%   36.1%  2008: -10.0% ($28,400)                       $18,276           $0
+     15%   50.8%  2008: -15.0% ($42,600)                       $19,527           $0  <- household file
+     20%   62.4%  2008: -20.0% ($56,800)                       $20,470           $0
+     25%   73.6%  2008: -25.0% ($71,000)                       $21,359           $0
+     30%   84.8%  2008: -30.0% ($85,200)                       $22,247           $0
+    none  100.0%  2008: -36.8% ($104,512)                      $23,456           $0
+
+Most IRA may lose in a year like 2008, e.g. 15 for 15%, or none [Enter: 15% from the household file]:
+```
+
+The IRA is $284,000 of your money, after the 29% withdrawal tax. Each 5
+points of its limit adds $900 to $1,250 a year of expected gain, and $14,200
+to what it would lose in a year like 2008. The taxable account's question
+follows, from 1% to 5% and none, and then "Planning with no limit for all
+accounts together, IRA 15% on its own, Brokerage 2% on its own". With these
+two limits the IRA's trades are the same whether Brokerage's limit is 1%, 2%,
+5% or none: only Brokerage's trades change.
+
+The report shows each group's losses on its own, and "Other limits for IRA"
+and "Other limits for Brokerage" in place of "Other loss limits".
+
+Without a limit for all accounts together, an account under neither group's
+limit has no limit at all (for example an HSA when
+`retirement_accounts_limit_applies_to` lists only `["401(k)"]`). The plan
+puts it where it is expected to grow the most, which is all stocks, and the
+report and the command line say so. A file with `"none"` for all three
+limits stops with "no loss limit is set".
+
+A number for all accounts together and `"none"` (or no line) for the
+retirement accounts plans the household as one pool with a separate limit for
+the taxable accounts, as before. With numbers for both, both hold, each on its
+own money.
 
 ### The loss limit for your taxable accounts
 
@@ -773,9 +856,10 @@ and $1,081 of yearly tax. On the same fixed data the planner gets 40.2%,
     tests, moving $39,128 of cash into AGG is worth $670 and is made, because
     keeping the cash would mean selling a $2,500 JEPI holding instead;
   - `holdings_to_keep` amounts stay;
-  - each year's loss on your money stays within the limit, using the same
-    yearly numbers as the check; so does the loss on your taxable accounts,
-    on their own money, within their own limit;
+  - each year's loss on your money stays within the limit for all accounts
+    together, if you set one, using the same yearly numbers as the check; so
+    does the loss on your retirement accounts and on your taxable accounts,
+    each group on its own money, within its own limit;
   - if set, no company above `plan_limit_per_company` and no more tax now than
     `--tax-budget`;
   - a holding sold at a loss is not bought in any account. "The same holding"
@@ -805,11 +889,12 @@ and $1,081 of yearly tax. On the same fixed data the planner gets 40.2%,
   dollars. Each account buys with what it sold, and any cash left over is
   shown.
 - **Checks after rounding:** the planned holdings go through the check again,
-  with the yearly numbers and with what-if's daily data, for the household and
-  for your taxable accounts on their own. If either is past its limit, the
-  planner aims that limit lower by what was missed, plus 0.1 point, and solves
-  again (at most 4 times). If aiming a limit lower can't be met, that limit is
-  held at the last aim that could be met, and the other is still aimed lower.
+  with the yearly numbers and with what-if's daily data, for the household (if
+  it has a limit) and for each group of accounts with a limit of its own. If
+  any is past its limit, the planner aims that limit lower by what was missed,
+  plus 0.1 point, and solves again (at most 4 times). If aiming a limit lower
+  can't be met, that limit is held at the last aim that could be met, and the
+  others are still aimed lower.
 - **When the limit can't be met** with these rules (for example, a taxable
   account alone with a tax cap), it gets as close as it can and the report
   says so.
@@ -822,7 +907,7 @@ under a second.
 
 ## Tests
 
-`tests/test_household.py` has 86 tests, `tests/test_planner.py` 80 and
+`tests/test_household.py` has 87 tests, `tests/test_planner.py` 95 and
 `tests/test_rates.py` 45. None uses the network. Yahoo data is replaced by
 fixed data: the same returns, yields and fund weights that produced the plan's
 example. The check's tests reproduce:
@@ -869,7 +954,8 @@ also check:
   gets the core funds; 401(k), 403(b), 457 and TSP accounts are recognised by
   type or name;
 - `plan` stops without a loss limit and `--limit` supplies one; the template
-  states both limits;
+  states all three limits (none for all accounts together, 10% for each
+  group);
 - `plan` shows the plan at each limit and asks for yours: Enter keeps the
   file's limit, a wrong answer is asked again, `--limit` skips the question,
   and no answer plans nothing; 10, 10%, 12.5% and 0.1 are read as limits;
@@ -892,7 +978,18 @@ also check:
   the file's settings checked; a sale its limit needs; a limit that can't be
   aimed lower is held while the household's is still aimed lower; and `plan`'s
   second question (Enter follows the household's limit, "none", a wrong
-  answer asked again, `--near-limit`, no answer plans nothing).
+  answer asked again, `--near-limit`, no answer plans nothing);
+- the retirement accounts' limit, with none for all accounts together: each
+  group within its own limit, and the household's loss what the two add up
+  to; the IRA's trades the same at Brokerage limits of 2%, 5% and none, and
+  Brokerage's the same at an IRA limit of 25%; the report's sections and
+  tables; an account under no limit put all in stocks and named; no limit
+  anywhere plans nothing; a retirement limit beside the household's, both
+  holding; which accounts are retirement accounts; the settings checked, and
+  an account under both limits named; the check showing losses without a
+  verdict; and `plan`'s questions (no household question when the file says
+  "none", Enter keeps the file's limits, answers, `--retirement-limit`, "none"
+  answered to the first question, no answer plans nothing).
 - what cash and bond funds earn at today's rates (`tests/test_rates.py`, on
   the Treasury's curves of 9 December 2026): each kind of fund and its fee, the
   years in a fund's name, "Government/Credit" names, corporate bonds' extra
@@ -904,7 +1001,7 @@ also check:
   and both reports' "What cash and bond funds earn".
 
 ```bash
-uv run pytest -q      # 291 passed
+uv run pytest -q      # 227 passed
 ```
 
 ## Known limits
