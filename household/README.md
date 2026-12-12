@@ -101,6 +101,7 @@ accounts after the tax due when the money comes out: at 29%, $100,000 in a
 | `loss_limits_to_compare_all_accounts` | `"5% to 20% in steps of 5%"` | The limits in `plan`'s table for all accounts together, shown before it asks for that limit: the lowest, the highest and the step. The table also shows your own limit and none. `plan` asks for these each time, and Enter keeps this value (see "Which limits the tables compare"). Plan only. |
 | `loss_limits_to_compare_retirement_accounts` | `"5% to 30% in steps of 5%"` | The same for the retirement accounts' table. Plan only. |
 | `loss_limits_to_compare_taxable_accounts` | `"1% to 5% in steps of 1%"` | The same for the taxable accounts' table, which also shows the household's limit. Plan only. |
+| `stock_returns_to_simulate` | `["same as the planner", "7%", "history", "12%", "15%", "4% to 14%"]` | The stock returns that the report's simulation of other limits tries, one column each: `"same as the planner"`, `"history"`, a rate such as `"12%"` for the middle 10-year path, or a range such as `"4% to 14%"`; at most 8. `"none"` leaves the simulation out (see "Other limits over 10 years"). Plan only. |
 | `federal_income_tax_bracket` | `"24%"` | Your federal rate on interest, non-qualified dividends and short-term gains (held a year or less). |
 | `federal_long_term_capital_gains_tax_rate` | `"15%"` | Your federal rate on qualified dividends and long-term gains (held over a year). |
 | `state_income_tax_rate` | `"5%"` | Your state rate, added to all investment income except US Treasury interest. Muni-bond interest pays only this rate. |
@@ -550,7 +551,10 @@ The report goes next to the input file as `household_plan.md` and
 - the tax due now, and the losses and the mix before and after;
 - a wash-sale calendar;
 - where new contributions should go;
-- the plan again with stocks returning 5% and 9% a year.
+- the plan again with stocks returning 5% and 9% a year;
+- each table of other limits over 10 years: every row run through the same
+  10,000 ten-year paths made from the real years 1928-2025, at several stock
+  returns (see "Other limits over 10 years").
 
 Options for `plan`:
 - `--limit 15` sets the loss limit for all accounts together (`none` for no
@@ -564,6 +568,7 @@ Options for `plan`:
   in percent) and skip those questions (see "Which limits the tables compare");
 - `--tax-budget 5000` caps the tax due now, in dollars. The report then also
   shows the plan with a $0 cap and with no cap, side by side;
+- `--no-simulation` leaves out the simulation of other limits over 10 years;
 - `--no-whatif`, `--refresh` and `--out DIR` work as for `check`.
 
 `settings.plan_limit_per_company` (for example `"12%"`) adds a cap on any one
@@ -644,6 +649,80 @@ For the same household (fixed data, $869,500 of your money):
 Going from 15% to 10% gives up $3,545 of expected gain a year to lose $43,414
 less in a year like 2008, and costs $5,957 of tax now because the taxable
 account has to sell stocks with gains.
+
+### Other limits over 10 years
+
+The tables of other limits show each limit's plan in the worst past year,
+and its expected gain with stocks at 7% a year. The report's section
+"Other limits over 10 years" shows what each row would do over the next 10
+years, at several stock returns. It runs every row of every table through the
+same 10,000 ten-year paths and compares each row with your plan, in dollars of
+your money. A result such as "+$27,627 (40%)" means: in the middle path (half
+the paths do better) the row has $27,627 more than your plan, and in 40% of
+the paths it has less.
+
+- **The paths** string together runs of consecutive past years, 5 years long
+  on average, so stretches such as 1929-1932 and 2000-2002 stay together. The
+  years come from Aswath Damodaran's public table at NYU Stern: the S&P 500
+  with dividends, 3-month T-bills, 10-year Treasury bonds and Baa corporate
+  bonds, each year since 1928. `plan` downloads it once a month into
+  `household/.cache/history`. Without it (no network and no copy) the report
+  says so and leaves the section out.
+- **Stock returns:** each column multiplies every year's stock growth by one
+  number, so good and bad years keep their pattern and only the level moves:
+  - `"same as the planner"`: the planner's 7% as the average single year,
+    which is how the planner uses it. The middle 10-year path then grows
+    5.8% a year;
+  - `"7%"`, `"12%"`, `"15%"`: the middle 10-year path grows at that rate;
+  - `"history"`: the years as they were (the middle path grows 10.6% a year);
+  - `"4% to 14%"`: each path gets its own rate, drawn evenly from the range.
+
+  `stock_returns_to_simulate` in the file sets the columns.
+- **Other holdings:**
+  - every holding that isn't cash or bonds follows the S&P 500;
+  - a single company also gets, each year, one of its past yearly gaps to
+    SPY since 2008, with its past lead removed so that its average year is
+    the S&P 500's. With under 5 years of prices it follows the S&P 500;
+  - bonds follow a mix fitted to AGG's 2004-2025 returns (0.37 of the
+    Treasury bond, 0.29 of Baa bonds, 0.34 of T-bills), with AGG's own
+    returns where it has them, moved so that each bond fund averages its
+    yield today;
+  - cash earns today's yield, or, in each group's last table, the T-bill rate
+    of each year drawn after the first year.
+- **Taxes** are counted as in the rest of the plan. Each row starts after its
+  trades, less its tax due now. No money is added or taken out.
+
+For each table the section shows:
+- after 10 years: the middle result and the share of paths behind your
+  plan; then the 1-in-10 bad and good results;
+- after 1 year: the middle result and the share behind;
+- the biggest fall of the group's money within the 10 years (middle, 1 in
+  10, 1 in 100), beside the loss in the worst past year;
+- after 10 years with cash at past T-bill rates.
+
+For the example household (fixed data, Damodaran's table for 1928-2025), against
+the plan at 15%, after 10 years:
+
+| Loss limit | Your money in stocks | The planner's 7% | History | 15% |
+|---|---:|---:|---:|---:|
+| 5% | 20.0% | −$90,898 (72%) | −$263,204 (90%) | −$492,345 (96%) |
+| 10% | 29.7% | −$43,286 (70%) | −$132,924 (89%) | −$252,144 (96%) |
+| 15% (yours) | 40.2% | your plan | your plan | your plan |
+| 20% | 52.9% | +$27,627 (40%) | +$135,410 (16%) | +$278,974 (5%) |
+
+| Loss limit | Loss in the worst past year | Biggest fall within 10 years, 1 path in 10, history |
+|---|---:|---:|
+| 5% | −$43,475 (2022) | $120,084 |
+| 10% | −$86,950 (2008) | $218,243 |
+| 15% | −$130,364 (2008) | $319,882 |
+| 20% | −$173,900 (2008) | $441,545 |
+
+At 20% instead of 15%, the middle path ends $27,627 ahead if stocks average 7%
+in a single year, and $135,410 ahead if they do as they did in 1928-2025. The
+20% plan is behind in 40% and 16% of paths. With stock returns as in 1928-2025,
+in 1 path in 10 its money falls by $441,545 or more at some point in the 10
+years; for the plan at 15% that figure is $319,882. The 5% and 10% plans also
+pay $18,909 and $5,957 of tax now, against −$870 for the plan at 15%.
 
 ### A limit for each group, none for the household
 
@@ -954,8 +1033,8 @@ under a second.
 
 ## Tests
 
-`tests/test_household.py` has 87 tests, `tests/test_planner.py` 95 and
-`tests/test_rates.py` 45. None uses the network. Yahoo data is replaced by
+`tests/test_household.py` has 87 tests, `tests/test_planner.py` 109,
+`tests/test_rates.py` 45 and `tests/test_simulate.py` 15. None uses the network. Yahoo data is replaced by
 fixed data: the same returns, yields and fund weights that produced the plan's
 example. The check's tests reproduce:
 - the mix: 80.0/15.0/5.0 on the broker's numbers and 80.3/13.9/5.8 on your money;
@@ -1052,9 +1131,24 @@ also check:
   download keeping the old copy, a site that doesn't answer or answers 403, 429
   or 503 tried once and then rested 10 minutes, a missing file not resting it),
   and both reports' "What cash and bond funds earn".
+- the simulation of other limits over 10 years (`tests/test_simulate.py`, on
+  a made-up table of 60 years): reading Damodaran's page (the yearly columns,
+  not the value of $100 under the same names; a year that can't be read;
+  under 50 years; no table), downloading it once a month with no personal
+  data in the request, and an old copy kept when offline; the setting and
+  its words; runs of years averaging 5, every year drawn equally often;
+  yearly returns only from years with daily prices; cash at its yield or at
+  past T-bill rates; a bond fund averaging its yield; a single company's own
+  swings, its past lead removed, and one with under 5 years following the
+  index; each stock return tried (a rate puts the middle path there; the
+  planner's 7% is the average year); every table run with your plan as the
+  yardstick and the same numbers each run; each group's falls of its own
+  money; the report's section and its place; and no section without the
+  table, with `"none"` or `--no-simulation`, but a note when the download
+  failed.
 
 ```bash
-uv run pytest -q      # 227 passed
+uv run pytest -q      # 256 passed
 ```
 
 ## Known limits
@@ -1066,6 +1160,12 @@ uv run pytest -q      # 227 passed
   classes of one fund (BND and VBTLX), and funds on the same index that the
   fund list doesn't group, are phase H3. Until then the plan report flags any
   fund in the same Morningstar category bought while a loss is taken.
+- **The simulation's paths fall further than real decades did:** in 1 path in
+  10 the S&P 500 alone falls 49% or more within 10 years; in 1 in 10 of the
+  real 10-year stretches since 1928 it fell 37% or more, because a path can
+  join bad years from different decades. The simulation also treats every
+  stock holding as the S&P 500 (single companies add their own past swings),
+  and today's stock prices don't change its future returns.
 - **Every stock fund is assumed to return the same:** the planner can't tell
   a better stock fund from a worse one. The US/international split stays
   near today's unless you set it; it is not a forecast.
