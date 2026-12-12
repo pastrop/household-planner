@@ -106,6 +106,72 @@ def parse_ladder(v) -> Ladder:
     return ladder
 
 
+SAME_AS_PLANNER = "same as the planner"
+SIMULATED_EXAMPLE = '["same as the planner", "history", "12%", "4% to 14%"]'
+MAX_SIMULATED_RETURNS = 8
+_RETURN_NUMBER = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)")
+
+
+@dataclass(frozen=True)
+class StockReturn:
+    """One stock return the plan's simulation tries (see simulate.py): "planner"
+    (the planner's stock return as the average single year), "history" (the S&P
+    500's years as they were), "middle" (the middle 10-year path at ``low`` a year)
+    or "range" (each path's middle rate drawn evenly from ``low`` to ``high``)."""
+    kind: str
+    low: float | None = None
+    high: float | None = None
+
+    def text(self) -> str:
+        if self.kind == "planner":
+            return SAME_AS_PLANNER
+        if self.kind == "history":
+            return "history"
+        if self.kind == "middle":
+            return _pct(self.low)
+        return f"{_pct(self.low)} to {_pct(self.high)}"
+
+
+def parse_simulated_returns(v) -> tuple[StockReturn, ...]:
+    """The stock returns to simulate: a list such as ["same as the planner",
+    "history", "12%", "4% to 14%"] (numbers are percents), or "none" for none.
+    Raises ValueError saying what is wrong."""
+    if isinstance(v, str) and v.strip().lower() == "none":
+        return ()
+    items = v if isinstance(v, list) else [v]
+    out: list[StockReturn] = []
+    for item in items:
+        t = str(item).strip().lower()
+        if t in (SAME_AS_PLANNER, "planner", "the planner's", "planner's"):
+            got = StockReturn("planner")
+        elif t in ("history", "history as it was"):
+            got = StockReturn("history")
+        else:
+            found = _RETURN_NUMBER.findall(t)
+            if len(found) not in (1, 2) or (len(found) == 2 and " to " not in f" {t} "):
+                raise ValueError(f'"{item}" is not a stock return; give a list such as '
+                                 f'{SIMULATED_EXAMPLE}, or "none"')
+            xs = [float(x) / 100 for x in found]
+            for x in xs:
+                if not -0.20 <= x <= 0.40:
+                    raise ValueError(f'"{item}": a stock return must be from -20% to 40% '
+                                     f'a year')
+            if len(xs) == 2 and xs[0] >= xs[1]:
+                raise ValueError(f'"{item}": the lower return comes first')
+            got = (StockReturn("middle", xs[0]) if len(xs) == 1
+                   else StockReturn("range", xs[0], xs[1]))
+        if got not in out:
+            out.append(got)
+    if len(out) > MAX_SIMULATED_RETURNS:
+        raise ValueError(f"that is {len(out)} stock returns; the most is "
+                         f"{MAX_SIMULATED_RETURNS}")
+    return tuple(out)
+
+
+DEFAULT_SIMULATED_RETURNS = (StockReturn("planner"), StockReturn("middle", 0.07),
+                             StockReturn("history"), StockReturn("middle", 0.12),
+                             StockReturn("middle", 0.15), StockReturn("range", 0.04, 0.14))
+
 DEFAULT_LADDERS = {"limit_table": Ladder(0.05, 0.20, 0.05),
                    "retirement_table": Ladder(0.05, 0.30, 0.05),
                    "near_term_table": Ladder(0.01, 0.05, 0.01)}
@@ -156,6 +222,8 @@ class Settings:
     limit_table: Ladder = DEFAULT_LADDERS["limit_table"]
     retirement_table: Ladder = DEFAULT_LADDERS["retirement_table"]
     near_term_table: Ladder = DEFAULT_LADDERS["near_term_table"]
+    # plan: the stock returns its simulation of other limits tries; () for none
+    simulated_returns: tuple[StockReturn, ...] = DEFAULT_SIMULATED_RETURNS
 
     def __post_init__(self):
         if self.withdrawal_tax is None:
@@ -243,6 +311,7 @@ SETTING_NAMES = {
     "limit_table": "loss_limits_to_compare_all_accounts",
     "retirement_table": "loss_limits_to_compare_retirement_accounts",
     "near_term_table": "loss_limits_to_compare_taxable_accounts",
+    "simulated_returns": "stock_returns_to_simulate",
     "federal_income": "federal_income_tax_bracket",
     "federal_gains": "federal_long_term_capital_gains_tax_rate",
     "state": "state_income_tax_rate",
@@ -428,6 +497,11 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
         elif k in DEFAULT_LADDERS:
             try:
                 s_kwargs[k] = parse_ladder(v)
+            except ValueError as exc:
+                problems.append(f"{setting(k)}: {exc}")
+        elif k == "simulated_returns":
+            try:
+                s_kwargs[k] = parse_simulated_returns(v)
             except ValueError as exc:
                 problems.append(f"{setting(k)}: {exc}")
         elif word == SAME_AS_ALL and k == "near_term_limit":
@@ -667,6 +741,7 @@ TEMPLATE: dict[str, Any] = {
         "loss_limits_to_compare_all_accounts": _DEFAULTS.limit_table.text(),
         "loss_limits_to_compare_retirement_accounts": _DEFAULTS.retirement_table.text(),
         "loss_limits_to_compare_taxable_accounts": _DEFAULTS.near_term_table.text(),
+        "stock_returns_to_simulate": [c.text() for c in _DEFAULTS.simulated_returns],
         "federal_income_tax_bracket": _pct(_DEFAULTS.federal_income),
         "federal_long_term_capital_gains_tax_rate": _pct(_DEFAULTS.federal_gains),
         "state_income_tax_rate": _pct(_DEFAULTS.state),

@@ -182,8 +182,9 @@ def _mark(path: str, failed: bool) -> None:
 
 
 def _get(url: str, path: str, refresh: bool, usable: Callable[[str], bool],
-         down: set[str] | None = None) -> str | None:
-    """The text at ``url``, cached at ``path`` for a day.  If the download fails or
+         down: set[str] | None = None, ttl: float = TTL) -> str | None:
+    """The text at ``url``, cached at ``path`` for ``ttl`` seconds (a day unless
+    given).  If the download fails or
     isn't usable, the cached copy, however old; None if there is none.
 
     A site that doesn't answer (no network, a timeout), or answers that it's busy or
@@ -193,7 +194,7 @@ def _get(url: str, path: str, refresh: bool, usable: Callable[[str], bool],
     isn't asked again on every run.  A file that doesn't exist (404, such as the new
     year's in early January) doesn't rest the site.  ``refresh`` tries again at once."""
     age = _age(path)
-    if not refresh and age is not None and age < TTL:
+    if not refresh and age is not None and age < ttl:
         return _read(path)
     down = set() if down is None else down
     host = urllib.parse.urlsplit(url).hostname or ""

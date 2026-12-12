@@ -412,7 +412,8 @@ def _plan(args) -> int:
             print(f"Planning with {_limits_text(hh)}"
                   + ("" if args.no_whatif else
                      "; what-if's daily-data checks take a few seconds more") + " ...")
-        res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif)
+        res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif,
+                        with_simulation=not args.no_simulation)
     except (schema.InputError, PlanError) as exc:
         for p in getattr(exc, "problems", [str(exc)]):
             print(f"  - {p}", file=sys.stderr)
@@ -447,6 +448,11 @@ def _plan(args) -> int:
               f"{'its' if len(free) == 1 else 'their'} own. The plan puts "
               f"{'it' if len(free) == 1 else 'them'} where {'it is' if len(free) == 1 else 'they are'} "
               f"expected to grow the most.")
+    if res.get("simulation"):
+        print("The report's section \"Other limits over 10 years\" runs each table's limits "
+              "through simulated 10-year paths.")
+    elif res.get("simulation_note"):
+        print(res["simulation_note"])
     print(f"\nWrote {md}\n      {js}")
     return 0
 
@@ -544,6 +550,8 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--tax-budget", type=float,
                     help="most tax due now, in dollars; the report also shows $0 and no limit")
     pl.add_argument("--no-whatif", action="store_true", help="skip what-if's daily-data checks")
+    pl.add_argument("--no-simulation", action="store_true",
+                    help="leave out the simulation of other limits over 10 years")
     pl.add_argument("--refresh", action="store_true", help="ignore the Yahoo cache")
     t = sub.add_parser("template", help="write an example household file to fill in")
     t.add_argument("path", nargs="?", default=DEFAULT_PATH)

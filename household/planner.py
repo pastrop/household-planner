@@ -86,6 +86,7 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 
 from . import check as K
 from . import classify as C
+from . import simulate as SIM
 from . import tax as T
 from .schema import (NO_LIMIT, Account, Holding, Household, Lot, near_term_names,
                      retirement_names)
@@ -1249,7 +1250,7 @@ def _past(res: dict[str, Any], limit: float) -> list[int]:
 
 def make_plan(hh: Household, market, *, today: _dt.date | None = None,
               tax_budget: float | None = None, with_whatif: bool = True,
-              chains: dict | None = None) -> dict[str, Any]:
+              chains: dict | None = None, with_simulation: bool = True) -> dict[str, Any]:
     if not hh.limit_given:
         raise PlanError("set your loss limit first: settings.max_loss_in_one_year_all_accounts "
                         "in the household file, or --limit. It is the most your money may "
@@ -1492,7 +1493,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     margin = max(0.0, target - limit_used) if whole else 0.0
     near_margin = max(0.0, near_target - near_used) if near_on else 0.0
     ret_margin = max(0.0, ret_target - ret_used) if ret_on else 0.0
-    limit_table = []
+    limit_table, row_sols = [], {"limit_table": [], "near_table": [], "retirement_table": []}
     for lim in sorted(set(s.limit_table.limits()) | {target}) if whole else []:
         yours = abs(lim - target) < 1e-9
         n_lim = None
@@ -1503,6 +1504,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
                           ret_limit=r_aim))
         limit_table.append({"limit": lim, "aimed_at": max(0.0, lim - margin), "yours": yours,
                             **numbers(sol_l)})
+        row_sols["limit_table"].append(sol_l)
     # the plan at other limits for the near-term accounts, the household and the
     # retirement accounts as planned
     near_table = []
@@ -1519,6 +1521,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
                                "household": whole and n_lim is not None
                                and abs(n_lim - target) < 1e-9,
                                **numbers(sol_n)})
+            row_sols["near_table"].append(sol_n)
     # the plan at other limits for the retirement accounts, the household and the
     # near-term accounts as planned (each aimed as far below its limit as yours
     # was); shown when they have a limit of their own, or when the household has
@@ -1535,6 +1538,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
                               ret_limit=None if r_lim is None
                               else max(0.0, r_lim - ret_margin)))
             retirement_table.append({"limit": r_lim, "yours": yours, **numbers(sol_r)})
+            row_sols["retirement_table"].append(sol_r)
     # the plan's own rows: what the checks found after rounding, the cash left over
     # included, so they match the summary
     for row in limit_table:
@@ -1552,6 +1556,33 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     mm = [a for a in assets if a.held and a.rec.kind == "money_market"]
     ref = (max(mm, key=lambda a: a.value) if mm
            else next((a for a in assets if a.bucket == "cash"), None))
+    simulation, simulation_note = None, None
+    if with_simulation and s.simulated_returns and any(row_sols.values()):
+        history = getattr(market, "long_history", lambda: None)()
+        if history is None:
+            simulation_note = getattr(market, "history_note", None)
+        else:
+            groups = {"limit_table": ("all your accounts", None),
+                      "near_table": (nt["label"], nt["accounts"]) if nt else None,
+                      "retirement_table": ((ret_group["label"], ret_group["accounts"])
+                                           if ret_group else None)}
+            tables_in = {"limit_table": limit_table, "near_table": near_table,
+                         "retirement_table": retirement_table}
+            sim_tables = []
+            for key in ("limit_table", "retirement_table", "near_table"):
+                if not row_sols[key] or groups[key] is None:
+                    continue
+                sim_tables.append({
+                    "key": key, "label": groups[key][0], "accounts": groups[key][1],
+                    "rows": [{"limit": x["limit"], "yours": x["yours"], "tax_now": x["tax_now"],
+                              "traded": x["traded"],
+                              "after": [float(sol_x["after"][j]) for j in range(len(assets))]}
+                             for x, sol_x in zip(tables_in[key], row_sols[key])]})
+            simulation = SIM.simulate(
+                sim_tables, assets, s, history=history, market=market, today=today,
+                cash_yield=ref.rec.yield_ if ref else None,
+                cash_tax_rate=(T.income_rate(ref.rec, s) if ref else T.rates(s)["ordinary"]),
+                trade_cost=TRADE_COST)
 
     return {
         "as_of": today.isoformat(),
@@ -1583,6 +1614,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
         "wash_sales": wash_sale_calendar(hh, assets, trades, today, gids, contributions),
         "alternatives": alternatives,
         "sensitivity": sensitivity,
+        "simulation": simulation, "simulation_note": simulation_note,
         "company_cap": s.company_cap,
         "horizon_years": HORIZON_YEARS, "trade_cost": TRADE_COST,
         "expected_gain": {"before": now["expected_gain"], "after": planned["expected_gain"]},
