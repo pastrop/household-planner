@@ -3,23 +3,38 @@
     python -m household template [PATH]
     python -m household import lots.csv --account Brokerage [--into PATH]
     python -m household check PATH [--out DIR] [--limit 15] [--no-whatif] [--refresh]
-    python -m household plan PATH [--out DIR] [--limit 15] [--near-limit 10]
+    python -m household plan PATH [--out DIR] [--limit 15] [--retirement-limit 15]
+                                  [--near-limit 10] [--limit-table 5,20,5]
+                                  [--retirement-table 5,30,5] [--near-table 1,5,1]
                                   [--tax-budget 5000] [--no-whatif] [--refresh]
 
-Before it plans, `plan` asks two questions, each after a table of what the plan
-would look like at several answers:
+Before it plans, `plan` asks for each loss limit in use, each after a table of what
+the plan would look like at several answers:
 
-  * the loss limit for all accounts together (5%, 10%, 15%, 20% and the household
-    file's); Enter keeps the file's ``max_loss_in_one_year_all_accounts``;
+  * the loss limit for all accounts together; Enter keeps the file's
+    ``max_loss_in_one_year_all_accounts``, and "none" leaves each group of accounts
+    to a limit of its own (a file that says "none" skips this question);
+  * the loss limit for the retirement accounts together (or the accounts listed
+    under ``retirement_accounts_limit_applies_to``), when they have one or the
+    household has none; Enter keeps ``max_loss_in_one_year_retirement_accounts``;
   * the loss limit for the taxable accounts together (or the accounts listed under
     ``taxable_accounts_limit_applies_to``).  Enter keeps the file's
     ``max_loss_in_one_year_taxable_accounts``, or else uses the household's limit
     (as "same as all accounts" in the file does); "none" gives them no limit of
     their own.
 
-``--limit`` skips the first question and ``--near-limit`` the second.  Running it
-without a terminal skips both (it then uses the file's settings and needs its
-limit).  A limit can be written 15, 15% or 0.15.
+Before each table it asks which limits the table compares: the lowest, the
+highest and the step, in percent ("2 10 2" is 2% to 10% in steps of 2%).  Enter
+keeps the file's ``loss_limits_to_compare_all_accounts`` (``..._retirement_accounts``,
+``..._taxable_accounts``), by default 5% to 20% in steps of 5%, 5% to 30% in steps
+of 5% and 1% to 5% in steps of 1%.  The table also shows your own limit and none,
+and the report's tables of other limits use the same rows.
+
+``--limit``, ``--retirement-limit`` and ``--near-limit`` skip their questions, and
+``--limit-table``, ``--retirement-table`` and ``--near-table`` (three numbers, such
+as 1,5,1) the questions about the tables.  Running it without a terminal skips them
+all (it then uses the file's settings and needs its limit).  A limit can be
+written 15, 15% or 0.15.
 
 Your own household file and every report go to git-ignored places: by default
 ``household/private/``, and ``household_check.{md,json}`` or
@@ -75,24 +90,60 @@ def _near_text(v: float) -> str:
     return "none" if v >= schema.NO_LIMIT else _limit_text(v)
 
 
+def _ladder_arg(text: str) -> schema.Ladder:
+    try:
+        return schema.parse_ladder(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{text!r}: {exc}") from exc
+
+
+def _ask_ladder(current: schema.Ladder, who: str) -> schema.Ladder | None:
+    """Ask which limits a table compares: the lowest, the highest and the step.
+    Enter keeps ``current``; None if the input ends before an answer."""
+    prompt = (f"\nLimits to compare for {who}: the lowest, the highest and the step, in "
+              f"percent,\ne.g. 2 10 2 [Enter: {current.text()}]: ")
+    while True:
+        try:
+            text = input(prompt).strip()
+        except EOFError:
+            print()
+            return None
+        if not text:
+            return current
+        try:
+            return schema.parse_ladder(text)
+        except ValueError as exc:
+            msg = str(exc)
+            print(f"  {msg[0].upper()}{msg[1:]}.")
+
+
 def _interactive() -> bool:
     """True when someone can answer a question: both ends are a terminal."""
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _ask_limit(hh, market, tax_budget: float | None) -> float | None:
-    """Show the plan at several loss limits, then ask for yours.  Enter keeps the
-    household file's limit; "none" (NO_LIMIT) leaves each group of accounts to its
-    own limit.  None if the input ends before an answer."""
+def _ask_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
+               before=lambda: None) -> float | None:
+    """Ask which limits to compare (unless ``ask_rows`` is off), show the plan at
+    each, then ask for yours.  Enter keeps the household file's limit; "none"
+    (NO_LIMIT) leaves each group of accounts to its own limit.  None if the input
+    ends before an answer.  ``before`` runs just before the plans are worked out."""
     from .planner import loss_limit_choices
     from .render import money
 
-    rows = loss_limit_choices(hh, market, tax_budget=tax_budget)
+    s = hh.settings
     print("\nThe loss limit is the most your money may lose in one calendar year, such as "
-          "2008 or 2022.\nIt sets how much of your money goes into stocks. The plan at a few "
-          "limits\n(calendar years only; what-if's daily data can lower the stocks a little "
-          "more).\nWrite none to set your retirement accounts and your taxable accounts a "
-          "limit each instead:\n")
+          "2008 or 2022.\nIt sets how much of your money goes into stocks.")
+    if ask_rows:
+        ladder = _ask_ladder(s.limit_table, "all accounts together")
+        if ladder is None:
+            return None
+        s.limit_table = ladder
+    before()
+    rows = loss_limit_choices(hh, market, tax_budget=tax_budget)
+    print("\nThe plan at these limits (calendar years only; what-if's daily data can lower "
+          "the stocks a little more).\nWrite none to set your retirement accounts and your "
+          "taxable accounts a limit each instead:\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
           f"{'Expected gain a year':>21}  {'Tax due now':>11}")
     for r in rows:
@@ -119,15 +170,16 @@ def _ask_limit(hh, market, tax_budget: float | None) -> float | None:
         print("  Type a number between 0 and 100, such as 10 for 10%, or none.")
 
 
-def _ask_retirement_limit(hh, market, tax_budget: float | None):
-    """Show the plan at several limits for the retirement accounts, then ask for
-    theirs.  Enter keeps the household file's setting (None if it has none: no limit
-    of their own); NO_LIMIT for "none"; NO_ANSWER if the input ends."""
+def _ask_retirement_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
+                          before=lambda: None):
+    """Ask which limits to compare for the retirement accounts (unless ``ask_rows``
+    is off), show the plan at each, then ask for theirs.  Enter keeps the household
+    file's setting (None if it has none: no limit of their own); NO_LIMIT for
+    "none"; NO_ANSWER if the input ends."""
     from .planner import names_text, retirement_choices
     from .render import money
     s = hh.settings
     names = schema.retirement_names(s, hh.accounts)
-    rows = retirement_choices(hh, market, tax_budget=tax_budget)
     who, one = names_text(names), len(names) == 1
     are, them = ("is", "it") if one else ("are", "them")
     which = (f"your retirement account{'' if one else 's'}" if s.retirement_accounts is None
@@ -138,11 +190,18 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None):
     print(f"\n{who} {are} {which}: money for later, with years to recover from a bad "
           f"one.\n"
           + (f"The household's {_limit_text(s.limit)} limit covers {them} too; a limit of "
-             f"{its} own adds a second\none, on {its} money alone. " if whole else
+             f"{its} own adds a second\none, on {its} money alone." if whole else
              f"With no limit for all accounts together, this limit sets how much of {them} "
-             f"goes\ninto stocks. ")
-          + f"The plan at a few limits for {who}{'' if one else ' together'} "
-            f"(calendar years only):\n")
+             f"goes\ninto stocks."))
+    if ask_rows:
+        ladder = _ask_ladder(s.retirement_table, who)
+        if ladder is None:
+            return NO_ANSWER
+        s.retirement_table = ladder
+    before()
+    rows = retirement_choices(hh, market, tax_budget=tax_budget)
+    print(f"\nThe plan at these limits for {who}{'' if one else ' together'} "
+          f"(calendar years only):\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
           f"{'Household gain a year':>22}  {'Tax due now':>11}")
     for r in rows:
@@ -175,15 +234,15 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None):
 NO_ANSWER = object()
 
 
-def _ask_near_limit(hh, market, tax_budget: float | None):
-    """Show the plan at several limits for the accounts whose money you may need
-    soon, then ask for theirs.  Enter keeps the household file's setting (None if
-    it has none: the household's limit, following it); NO_LIMIT for "none";
-    NO_ANSWER if the input ends."""
+def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
+                    before=lambda: None):
+    """Ask which limits to compare for the accounts whose money you may need soon
+    (unless ``ask_rows`` is off), show the plan at each, then ask for theirs.  Enter
+    keeps the household file's setting (None if it has none: the household's limit,
+    following it); NO_LIMIT for "none"; NO_ANSWER if the input ends."""
     from .planner import near_term, near_term_choices
     from .render import money
     nt = near_term(hh)
-    rows = near_term_choices(hh, market, tax_budget=tax_budget)
     s, who = hh.settings, nt["label"]
     one = len(nt["accounts"]) == 1
     them, are = ("it", "is") if one else ("them", "are")
@@ -194,15 +253,21 @@ def _ask_near_limit(hh, market, tax_budget: float | None):
         print(f"\n{who} {are} {which}. With only the\nhousehold's limit, the planner may put "
               f"most of the stocks in {them}, where they often cost\nthe least tax. A limit of "
               f"{'its' if one else 'their'} own keeps {them} safer; the stocks then go to your "
-              f"other accounts.\nThe plan at a few limits for {who}"
-              f"{'' if one else ' together'}, the household at {_limit_text(s.limit)} "
-              f"(calendar years only):\n")
+              f"other accounts.")
     else:
         print(f"\n{who} {are} {which}: money you may need within a few years.\nWith "
               f"no limit for all accounts together, this limit sets how much of {them} goes "
-              f"into\nstocks; with none, the planner may put all of {them} in stocks. The "
-              f"plan at a few limits\nfor {who}{'' if one else ' together'} (calendar years "
-              f"only):\n")
+              f"into\nstocks; with none, the planner may put all of {them} in stocks.")
+    if ask_rows:
+        ladder = _ask_ladder(s.near_term_table, who)
+        if ladder is None:
+            return NO_ANSWER
+        s.near_term_table = ladder
+    before()
+    rows = near_term_choices(hh, market, tax_budget=tax_budget)
+    print(f"\nThe plan at these limits for {who}{'' if one else ' together'}"
+          + (f", the household at {_limit_text(s.limit)}" if s.limit < schema.NO_LIMIT else "")
+          + " (calendar years only):\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
           f"{'Household gain a year':>22}  {'Tax due now':>11}  {'Stocks sold':>11}")
     for r in rows:
@@ -305,12 +370,17 @@ def _plan(args) -> int:
             reading = None
 
     try:
+        for given, key in ((args.limit_table, "limit_table"),
+                           (args.retirement_table, "retirement_table"),
+                           (args.near_table, "near_term_table")):
+            if given is not None:
+                setattr(s, key, given)
         if args.limit is not None:
             s.limit, hh.limit_given = args.limit, True
         elif _interactive() and not (hh.limit_given and s.limit >= schema.NO_LIMIT):
             # (a file with "none" for all accounts has chosen a limit per group)
-            say_reading()
-            limit = _ask_limit(hh, market, args.tax_budget)
+            limit = _ask_limit(hh, market, args.tax_budget,
+                               ask_rows=args.limit_table is None, before=say_reading)
             if limit is None:
                 print("No loss limit given; nothing planned.", file=sys.stderr)
                 return 1
@@ -320,8 +390,9 @@ def _plan(args) -> int:
         elif (_interactive() and hh.limit_given
               and (s.retirement_limit is not None or s.limit >= schema.NO_LIMIT)
               and schema.retirement_names(s, hh.accounts)):
-            say_reading()
-            ret = _ask_retirement_limit(hh, market, args.tax_budget)
+            ret = _ask_retirement_limit(hh, market, args.tax_budget,
+                                        ask_rows=args.retirement_table is None,
+                                        before=say_reading)
             if ret is NO_ANSWER:
                 print("No limit given for your retirement accounts; nothing planned.",
                       file=sys.stderr)
@@ -330,8 +401,8 @@ def _plan(args) -> int:
         if args.near_limit is not None:
             s.near_term_limit = args.near_limit
         elif _interactive() and hh.limit_given and near_term(hh) is not None:
-            say_reading()
-            near = _ask_near_limit(hh, market, args.tax_budget)
+            near = _ask_near_limit(hh, market, args.tax_budget,
+                                   ask_rows=args.near_table is None, before=say_reading)
             if near is NO_ANSWER:
                 print("No limit given for your taxable accounts; nothing planned.",
                       file=sys.stderr)
@@ -462,6 +533,14 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--near-limit", type=_near_arg,
                     help="loss limit for your taxable accounts together (or the accounts the "
                          "file lists for it), e.g. 10 or none; skips that question")
+    pl.add_argument("--limit-table", type=_ladder_arg, metavar="LOWEST,HIGHEST,STEP",
+                    help="the limits the table for all accounts together compares, in "
+                         "percent, e.g. 5,20,5 for 5%% to 20%% in steps of 5%%; skips that "
+                         "question")
+    pl.add_argument("--retirement-table", type=_ladder_arg, metavar="LOWEST,HIGHEST,STEP",
+                    help="the same for the retirement accounts' table, e.g. 5,30,5")
+    pl.add_argument("--near-table", type=_ladder_arg, metavar="LOWEST,HIGHEST,STEP",
+                    help="the same for the taxable accounts' table, e.g. 1,5,1")
     pl.add_argument("--tax-budget", type=float,
                     help="most tax due now, in dollars; the report also shows $0 and no limit")
     pl.add_argument("--no-whatif", action="store_true", help="skip what-if's daily-data checks")

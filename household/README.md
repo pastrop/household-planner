@@ -98,6 +98,9 @@ accounts after the tax due when the money comes out: at 29%, $100,000 in a
 | `retirement_accounts_limit_applies_to` | `"all retirement accounts"` | Which accounts the line above covers: every account that isn't taxable and isn't under the taxable accounts' limit (IRAs, 401(k)s, Roth accounts, HSAs), a list of account names such as `["401(k)"]`, or `[]` for none. Plan only. |
 | `max_loss_in_one_year_taxable_accounts` | `"10%"` | The same limit for your taxable accounts together, counted on their own money. `"none"` means they have no limit of their own. `"same as all accounts"` makes it follow the all-accounts limit, as leaving the line out does. Plan only; `plan` asks for it too. |
 | `taxable_accounts_limit_applies_to` | `"all taxable accounts"` | Which accounts the line above covers: every taxable account, a list of account names such as `["Brokerage"]`, or `[]` for none. Plan only. |
+| `loss_limits_to_compare_all_accounts` | `"5% to 20% in steps of 5%"` | The limits in `plan`'s table for all accounts together, shown before it asks for that limit: the lowest, the highest and the step. The table also shows your own limit and none. `plan` asks for these each time, and Enter keeps this value (see "Which limits the tables compare"). Plan only. |
+| `loss_limits_to_compare_retirement_accounts` | `"5% to 30% in steps of 5%"` | The same for the retirement accounts' table. Plan only. |
+| `loss_limits_to_compare_taxable_accounts` | `"1% to 5% in steps of 1%"` | The same for the taxable accounts' table, which also shows the household's limit. Plan only. |
 | `federal_income_tax_bracket` | `"24%"` | Your federal rate on interest, non-qualified dividends and short-term gains (held a year or less). |
 | `federal_long_term_capital_gains_tax_rate` | `"15%"` | Your federal rate on qualified dividends and long-term gains (held over a year). |
 | `state_income_tax_rate` | `"5%"` | Your state rate, added to all investment income except US Treasury interest. Muni-bond interest pays only this rate. |
@@ -532,16 +535,17 @@ The report goes next to the input file as `household_plan.md` and
   9 December 2026), the loss limit sets how much, and the share in stocks if
   stocks returned 5% instead;
 - the expected gain a year on your money, before and after;
-- the plan again at loss limits of 5%, 10%, 15% and 20% (and yours): stocks,
-  the loss in the worst past year in percent and dollars, the expected gain a
-  year and the tax due now (only with a limit for all accounts together);
+- the plan again at other loss limits (by default 5% to 20% in steps of 5%,
+  and yours): stocks, the loss in the worst past year in percent and dollars,
+  the expected gain a year and the tax due now (only with a limit for all
+  accounts together);
 - the losses of your retirement accounts on their own, and the plan again at
-  other limits for them (5% to 30% in 5% steps, yours and none), when they
-  have a limit of their own or the household has none;
+  other limits for them (by default 5% to 30% in steps of 5%, yours and none),
+  when they have a limit of their own or the household has none;
 - the losses of your taxable accounts on their own, and of your other
   accounts, before and after; and the plan again at other limits for the
-  taxable accounts (1% to 5% in 1% steps, the household's limit, yours and
-  none);
+  taxable accounts (by default 1% to 5% in steps of 1%, the household's limit,
+  yours and none);
 - each account before and after;
 - the tax due now, and the losses and the mix before and after;
 - a wash-sale calendar;
@@ -555,6 +559,9 @@ Options for `plan`:
   for no limit of their own) and skips that question;
 - `--near-limit 10` sets the limit for your taxable accounts (`none` for no
   limit of their own) and skips that question;
+- `--limit-table 5,20,5`, `--retirement-table 5,30,5` and `--near-table 1,5,1`
+  set which limits each table compares (the lowest, the highest and the step,
+  in percent) and skip those questions (see "Which limits the tables compare");
 - `--tax-budget 5000` caps the tax due now, in dollars. The report then also
   shows the plan with a $0 cap and with no cap, side by side;
 - `--no-whatif`, `--refresh` and `--out DIR` work as for `check`.
@@ -567,11 +574,18 @@ company, counted through funds the same way the check counts it.
 The limit is the most your money may lose in a calendar year such as 2008 or
 2022. There is no right default: it trades a smaller loss in a bad year for a
 smaller gain in ordinary years, and it sets how much of your money goes into
-stocks. So `plan` asks for it before it plans. It first works out the plan at
-limits of 5%, 10%, 15% and 20%, and at the household file's
-`max_loss_in_one_year_all_accounts` if it has one. For the made-up household below (fixed data):
+stocks. So `plan` asks for it before it plans. It first asks which limits to
+compare (Enter keeps 5% to 20% in steps of 5%), then works out the plan at each
+of them and at the household file's `max_loss_in_one_year_all_accounts` if it
+has one. For the made-up household below (fixed data):
 
 ```text
+Limits to compare for all accounts together: the lowest, the highest and the step, in percent,
+e.g. 2 10 2 [Enter: 5% to 20% in steps of 5%]:
+
+The plan at these limits (calendar years only; what-if's daily data can lower the stocks a little more).
+Write none to set your retirement accounts and your taxable accounts a limit each instead:
+
    Limit  Stocks  Worst year and its loss        Expected gain a year  Tax due now
       5%   20.0%  2022: -5.0% ($43,475)                       $38,149      $18,909
      10%   29.7%  2008: -10.0% ($86,950)                      $41,595       $5,957
@@ -590,6 +604,29 @@ uses `max_loss_in_one_year_all_accounts` from the file. A file with `"none"`
 there isn't asked this question: it has chosen a limit for each group instead,
 as the template does. The taxable accounts keep their own limit if you change
 the all-accounts limit; write `"same as all accounts"` to make it follow.
+
+### Which limits the tables compare
+
+Before each of its tables, `plan` asks which limits to compare: the lowest,
+the highest and the step, in percent. "2 10 2" (or "2% to 10% in steps of
+2%") compares 2%, 4%, 6%, 8% and 10%. The highest is always a row, so "2 9 3"
+compares 2%, 5%, 8% and 9%. A step below 1% works too: "0.5 3 0.5" is 0.5%,
+1%, 1.5% and so on up to 3% (here 0.5 means 0.5%, not 50%). Enter keeps the
+file's setting, one for each table:
+
+```json
+"loss_limits_to_compare_all_accounts": "5% to 20% in steps of 5%",
+"loss_limits_to_compare_retirement_accounts": "5% to 30% in steps of 5%",
+"loss_limits_to_compare_taxable_accounts": "1% to 5% in steps of 1%",
+```
+
+These are also what a file without the lines gets. Every table adds your own
+limit and none, and the taxable accounts' table also adds the household's
+limit. The report's tables of other limits, made after planning, use the same
+rows. Each row is a plan of its own, so a table compares at most 20 limits.
+`--limit-table`, `--retirement-table` and `--near-table` (for example
+`--near-table 1,5,1`) set the rows from the command line and skip the
+question, and running `plan` without a terminal uses the file's settings.
 
 These numbers are for calendar years, before rounding to whole shares. The
 report repeats the table after planning, with each limit aimed as far below
@@ -637,7 +674,12 @@ traditional IRA), with 15% and 2% in the file (fixed data, from the tests):
 ```text
 IRA is your retirement account: money for later, with years to recover from a bad one.
 With no limit for all accounts together, this limit sets how much of it goes
-into stocks. The plan at a few limits for IRA (calendar years only):
+into stocks.
+
+Limits to compare for IRA: the lowest, the highest and the step, in percent,
+e.g. 2 10 2 [Enter: 5% to 30% in steps of 5%]:
+
+The plan at these limits for IRA (calendar years only):
 
    Limit  Stocks  Worst year and its loss        Household gain a year  Tax due now
       5%   21.5%  2022: -5.0% ($14,200)                        $17,025           $0
@@ -653,8 +695,8 @@ Most IRA may lose in a year like 2008, e.g. 15 for 15%, or none [Enter: 15% from
 
 The IRA is $284,000 of your money, after the 29% withdrawal tax. Each 5
 points of its limit adds $900 to $1,250 a year of expected gain, and $14,200
-to what it would lose in a year like 2008. The taxable account's question
-follows, from 1% to 5% and none, and then "Planning with no limit for all
+to what it would lose in a year like 2008. The taxable account's questions
+follow, with a table from 1% to 5% and none, and then "Planning with no limit for all
 accounts together, IRA 15% on its own, Brokerage 2% on its own". With these
 two limits the IRA's trades are the same whether Brokerage's limit is 1%, 2%,
 5% or none: only Brokerage's trades change.
@@ -695,7 +737,11 @@ tests):
 Brokerage is your taxable account. With only the
 household's limit, the planner may put most of the stocks in it, where they often cost
 the least tax. A limit of its own keeps it safer; the stocks then go to your other accounts.
-The plan at a few limits for Brokerage, the household at 15% (calendar years only):
+
+Limits to compare for Brokerage: the lowest, the highest and the step, in percent,
+e.g. 2 10 2 [Enter: 1% to 5% in steps of 1%]:
+
+The plan at these limits for Brokerage, the household at 15% (calendar years only):
 
    Limit  Stocks  Worst year and its loss        Household gain a year  Tax due now  Stocks sold
       1%    9.7%  2008: -1.0% ($1,000)                         $20,352           $0           $0
@@ -710,9 +756,10 @@ Most Brokerage may lose in a year like 2008, e.g. 10 for 10%, or none [Enter: 15
 Planning with a 15% loss limit, Brokerage 10% on its own ...
 ```
 
-The table goes from 1% to 5% in 1% steps, then the household's limit, the
-file's `max_loss_in_one_year_taxable_accounts` if it sets one, and none. Any number is an answer,
-such as 10 here.
+The table goes from 1% to 5% in steps of 1% (or the limits you chose when
+asked), then the household's limit, the file's
+`max_loss_in_one_year_taxable_accounts` if it sets one, and none. Any number is
+an answer, such as 10 here.
 
 With no limit of its own, Brokerage would be all stocks (SPYM) and would have
 lost $36,800 in 2008, while the household as a whole stayed within 15%. At
@@ -990,6 +1037,12 @@ also check:
   verdict; and `plan`'s questions (no household question when the file says
   "none", Enter keeps the file's limits, answers, `--retirement-limit`, "none"
   answered to the first question, no answer plans nothing).
+- which limits each table compares: "1% to 5% in steps of 1%", "0.5 3 0.5",
+  a highest limit the steps miss, and the answers that can't be used (two
+  numbers, the lowest above the highest, a step of 0, 0% or 100%, more than 20
+  limits); the file's three settings and their defaults; the report's tables
+  following them; and `plan`'s question before each table (Enter, a wrong
+  answer asked again, `--near-table`, three numbers needed on the command line).
 - what cash and bond funds earn at today's rates (`tests/test_rates.py`, on
   the Treasury's curves of 9 December 2026): each kind of fund and its fee, the
   years in a fund's name, "Government/Credit" names, corporate bonds' extra
