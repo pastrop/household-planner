@@ -52,6 +52,64 @@ UP_TO_ALL = frozenset({"international_share", "international_qualified",
 DEFAULT_EXPECTED_RETURNS = {"stocks": 0.07, "bonds": 0.045, "cash": 0.04,
                             "real_estate": 0.06, "commodities": 0.04, "other": 0.05}
 
+# The loss limits `plan` compares in a table before it asks for yours, one table
+# for each limit: all accounts together, the retirement accounts, the taxable
+# accounts.  Each row is a plan of its own, so a table has at most this many.
+MAX_TABLE_LIMITS = 20
+LADDER_EXAMPLE = "1% to 5% in steps of 1%"
+_LADDER_NUMBER = re.compile(r"\d+(?:\.\d*)?|\.\d+")
+
+
+@dataclass(frozen=True)
+class Ladder:
+    """Loss limits from ``lowest`` to ``highest`` in steps of ``step``: the rows of
+    one of `plan`'s tables.  ``highest`` is a row even when the steps miss it."""
+    lowest: float
+    highest: float
+    step: float
+
+    def limits(self) -> tuple[float, ...]:
+        n = int((self.highest - self.lowest) / self.step + 1e-9)
+        rows = [round(self.lowest + i * self.step, 10) for i in range(n + 1)]
+        if self.highest - rows[-1] > 1e-9:
+            rows.append(round(self.highest, 10))
+        return tuple(rows)
+
+    def text(self) -> str:
+        """'1% to 5% in steps of 1%'."""
+        return f"{_pct(self.lowest)} to {_pct(self.highest)} in steps of {_pct(self.step)}"
+
+
+def parse_ladder(v) -> Ladder:
+    """The lowest limit, the highest and the step, all in percent: "1% to 5% in
+    steps of 1%", "1 5 1", "0.5, 3, 0.5" or [1, 5, 1] (0.5 is 0.5% here, not 50%).
+    Raises ValueError saying what is wrong."""
+    text = " ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
+    found = _LADDER_NUMBER.findall(text)
+    if len(found) != 3:
+        raise ValueError(f'give three numbers, the lowest limit, the highest and the step, '
+                         f'such as "{LADDER_EXAMPLE}"')
+    lo, hi, step = (float(x) / 100 for x in found)
+    if lo <= 0:
+        raise ValueError("the lowest limit must be above 0%")
+    if hi >= 1:
+        raise ValueError('the highest limit must be below 100% (the table always adds "none")')
+    if lo > hi:
+        raise ValueError(f"the lowest limit, {_pct(lo)}, is above the highest, {_pct(hi)}")
+    if step <= 0:
+        raise ValueError("the step must be above 0%")
+    ladder = Ladder(lo, hi, step)
+    n = len(ladder.limits())
+    if n > MAX_TABLE_LIMITS:
+        raise ValueError(f"that makes {n} limits, each a plan of its own; the most is "
+                         f"{MAX_TABLE_LIMITS}, so take a bigger step")
+    return ladder
+
+
+DEFAULT_LADDERS = {"limit_table": Ladder(0.05, 0.20, 0.05),
+                   "retirement_table": Ladder(0.05, 0.30, 0.05),
+                   "near_term_table": Ladder(0.01, 0.05, 0.01)}
+
 
 class InputError(ValueError):
     """The input file can't be used as it is; ``problems`` lists every reason."""
@@ -93,6 +151,11 @@ class Settings:
     retirement_limit: float | None = None   # planner: the most those accounts may lose
                                             # together in a calendar year; None (left out)
                                             # or NO_LIMIT ("none"): no limit of their own
+    # plan: the limits each table compares before `plan` asks for that limit (the
+    # file's own limit and none are added)
+    limit_table: Ladder = DEFAULT_LADDERS["limit_table"]
+    retirement_table: Ladder = DEFAULT_LADDERS["retirement_table"]
+    near_term_table: Ladder = DEFAULT_LADDERS["near_term_table"]
 
     def __post_init__(self):
         if self.withdrawal_tax is None:
@@ -177,6 +240,9 @@ SETTING_NAMES = {
     "retirement_accounts": "retirement_accounts_limit_applies_to",
     "near_term_limit": "max_loss_in_one_year_taxable_accounts",
     "near_term_accounts": "taxable_accounts_limit_applies_to",
+    "limit_table": "loss_limits_to_compare_all_accounts",
+    "retirement_table": "loss_limits_to_compare_retirement_accounts",
+    "near_term_table": "loss_limits_to_compare_taxable_accounts",
     "federal_income": "federal_income_tax_bracket",
     "federal_gains": "federal_long_term_capital_gains_tax_rate",
     "state": "state_income_tax_rate",
@@ -359,6 +425,11 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
             else:
                 problems.append(f'{setting(k)}: give "{every}", a list of account '
                                 f'names such as {example}, or [] for none')
+        elif k in DEFAULT_LADDERS:
+            try:
+                s_kwargs[k] = parse_ladder(v)
+            except ValueError as exc:
+                problems.append(f"{setting(k)}: {exc}")
         elif word == SAME_AS_ALL and k == "near_term_limit":
             s_kwargs[k] = None                      # follows the household's limit
         elif word == "none" and k in NONE_MEANS:
@@ -593,6 +664,9 @@ TEMPLATE: dict[str, Any] = {
         "retirement_accounts_limit_applies_to": ALL_RETIREMENT,
         "max_loss_in_one_year_taxable_accounts": _pct(_DEFAULTS.limit),
         "taxable_accounts_limit_applies_to": ALL_TAXABLE,
+        "loss_limits_to_compare_all_accounts": _DEFAULTS.limit_table.text(),
+        "loss_limits_to_compare_retirement_accounts": _DEFAULTS.retirement_table.text(),
+        "loss_limits_to_compare_taxable_accounts": _DEFAULTS.near_term_table.text(),
         "federal_income_tax_bracket": _pct(_DEFAULTS.federal_income),
         "federal_long_term_capital_gains_tax_rate": _pct(_DEFAULTS.federal_gains),
         "state_income_tax_rate": _pct(_DEFAULTS.state),

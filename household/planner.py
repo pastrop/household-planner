@@ -104,11 +104,10 @@ CONTRIBUTION_MIN_SHARE = 0.05   # a fund getting less of a contribution than thi
 WASH_DAYS = 30
 SPLIT_BAND = 0.05           # international stays within this of the share you set
 SPLIT_PENALTY = 0.25        # per dollar outside the band: past this cost the rule gives way
-LIMIT_TABLE = (0.05, 0.10, 0.15, 0.20)     # the report's table of other loss limits
-NEAR_TABLE = (0.01, 0.02, 0.03, 0.04, 0.05)  # ... and of limits for the near-term accounts,
-                            # in 1% steps; the household's limit, yours and none are added
-RETIREMENT_TABLE = (0.05, 0.10, 0.15, 0.20, 0.25, 0.30)  # ... and for the retirement
-                            # accounts; yours and none are added
+# The tables of other loss limits (all accounts, retirement accounts, taxable
+# accounts) take their rows from the settings limit_table, retirement_table and
+# near_term_table (schema.Ladder; by default 5% to 20%, 5% to 30% and 1% to 5%).
+# Your own limit and none are added; the taxable table also adds the household's.
 MIN_SALE_VALUE = 1000.0     # a sale must add this much over the 10 years, after its tax
 
 CORE_FALLBACK = {"us_equity": "SPYM", "intl_equity": "IDEV", "em_equity": "IEMG",
@@ -1135,7 +1134,7 @@ def _near_for(nt: dict[str, Any] | None, limit: float | None
 def loss_limit_choices(hh: Household, market, *, today: _dt.date | None = None,
                        chains: dict | None = None,
                        tax_budget: float | None = None) -> list[dict[str, Any]]:
-    """The plan at each loss limit of LIMIT_TABLE, and at the household file's if it
+    """The plan at each loss limit of settings.limit_table, and at the household file's if it
     has one: what `plan` shows before it asks for your limit.  The near-term
     accounts keep their own limit if the file sets one, else the row's; the
     retirement accounts keep theirs.  Calendar-year numbers, before rounding and
@@ -1145,7 +1144,7 @@ def loss_limit_choices(hh: Household, market, *, today: _dt.date | None = None,
     s = hh.settings
     _, assets, weights = _setup(hh, market, today, chains)
     nt, rt = near_term(hh), retirement(hh)
-    limits = set(LIMIT_TABLE) | ({s.limit} if hh.limit_given and s.limit < NO_LIMIT
+    limits = set(s.limit_table.limits()) | ({s.limit} if hh.limit_given and s.limit < NO_LIMIT
                                  else set())
     rows = []
     for lim in sorted(limits):
@@ -1163,7 +1162,7 @@ def near_term_choices(hh: Household, market, *, today: _dt.date | None = None,
                       tax_budget: float | None = None) -> list[dict[str, Any]]:
     """The plan at several limits for the near-term accounts, the household and the
     retirement accounts at their own limits: what `plan` shows before it asks for
-    theirs.  Rows for NEAR_TABLE, the household's limit (if it has one), the
+    theirs.  Rows for settings.near_term_table, the household's limit (if it has one), the
     file's, and none (limit None).  Calendar-year numbers, before rounding and
     what-if's daily check.  Empty without such accounts."""
     today = today or _dt.date.today()
@@ -1175,7 +1174,7 @@ def near_term_choices(hh: Household, market, *, today: _dt.date | None = None,
     _, assets, weights = _setup(hh, market, today, chains)
     saved = s.near_term_limit
     whole = s.limit < NO_LIMIT
-    limits = sorted(set(NEAR_TABLE) | ({s.limit} if whole else set())
+    limits = sorted(set(s.near_term_table.limits()) | ({s.limit} if whole else set())
                     | ({saved} if saved is not None and saved < NO_LIMIT else set()))
     rows = []
     for lim in [*limits, None]:
@@ -1194,7 +1193,7 @@ def retirement_choices(hh: Household, market, *, today: _dt.date | None = None,
                        chains: dict | None = None,
                        tax_budget: float | None = None) -> list[dict[str, Any]]:
     """The plan at several limits for the retirement accounts: what `plan` shows
-    before it asks for theirs.  Rows for RETIREMENT_TABLE, the file's, and none
+    before it asks for theirs.  Rows for settings.retirement_table, the file's, and none
     (limit None).  The household and the near-term accounts keep their limits.
     Calendar-year numbers, before rounding and what-if's daily check.  Empty
     without such accounts."""
@@ -1208,7 +1207,7 @@ def retirement_choices(hh: Household, market, *, today: _dt.date | None = None,
     nt = near_term(hh)
     _, assets, weights = _setup(hh, market, today, chains)
     saved = s.retirement_limit
-    limits = sorted(set(RETIREMENT_TABLE)
+    limits = sorted(set(s.retirement_table.limits())
                     | ({saved} if saved is not None and saved < NO_LIMIT else set()))
     rows = []
     for lim in [*limits, None]:
@@ -1494,7 +1493,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     near_margin = max(0.0, near_target - near_used) if near_on else 0.0
     ret_margin = max(0.0, ret_target - ret_used) if ret_on else 0.0
     limit_table = []
-    for lim in sorted(set(LIMIT_TABLE) | {target}) if whole else []:
+    for lim in sorted(set(s.limit_table.limits()) | {target}) if whole else []:
         yours = abs(lim - target) < 1e-9
         n_lim = None
         if near_on:
@@ -1508,7 +1507,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     # retirement accounts as planned
     near_table = []
     if nt:
-        n_limits = sorted(set(NEAR_TABLE) | ({target} if whole else set())
+        n_limits = sorted(set(s.near_term_table.limits()) | ({target} if whole else set())
                           | ({near_target} if near_on else set()))
         for n_lim in [*n_limits, None]:
             yours = (n_lim is None) if not near_on else (
@@ -1526,7 +1525,8 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     # none and they are what a limit for them would cover
     retirement_table = []
     if ret_group:
-        r_limits = sorted(set(RETIREMENT_TABLE) | ({ret_target} if ret_on else set()))
+        r_limits = sorted(set(s.retirement_table.limits())
+                          | ({ret_target} if ret_on else set()))
         for r_lim in [*r_limits, None]:
             yours = (r_lim is None) if not ret_on else (
                 r_lim is not None and abs(r_lim - ret_target) < 1e-9)

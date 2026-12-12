@@ -566,8 +566,8 @@ def test_plan_asks_for_the_loss_limit(market, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", answer)
     args = ["plan", th.EXAMPLE, "--out", str(tmp_path), "--no-whatif"]
 
-    # Enter keeps the household file's 15%
-    answers[:] = [""]
+    # Enter keeps the table's 5% to 20% and the household file's 15%
+    answers[:] = ["", ""]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     for row in ("     5%   20.0%", "    10%   29.7%", "    20%   52.9%"):
@@ -576,7 +576,7 @@ def test_plan_asks_for_the_loss_limit(market, tmp_path, monkeypatch, capsys):
     assert "6 trades. Tax due now -$870" in out
 
     # a wrong answer is asked again; 12.5 means 12.5%
-    answers[:] = ["abc", "12.5"]
+    answers[:] = ["", "abc", "12.5"]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert "Type a number between 0 and 100" in out and "Planning with a 12.5% loss limit" in out
@@ -601,7 +601,7 @@ def test_plan_asks_when_the_file_has_no_limit(market, tmp_path, monkeypatch, cap
     monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
     monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
     monkeypatch.setattr(cli, "_interactive", lambda: True)
-    answers = ["", "10"]
+    answers = ["", "", "10"]
     monkeypatch.setattr("builtins.input", lambda prompt="": answers.pop(0))
     assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
     out = capsys.readouterr().out
@@ -884,8 +884,9 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     def saved():
         return json.loads((tmp_path / "household_plan.json").read_text())["near"]
 
-    # Enter twice: the file's 15%, and Brokerage follows it
-    answers[:] = ["", ""]
+    # Enter four times: both tables' usual limits, the file's 15%, and Brokerage
+    # follows it
+    answers[:] = ["", "", "", ""]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert out.count("Reading prices and fund data") == 1
@@ -896,26 +897,26 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert (saved()["limit"], saved()["set"]) == (.15, False)
 
     # none: shown, not limited
-    answers[:] = ["", "none"]
+    answers[:] = ["", "", "", "none"]
     assert cli.main(args) == 0
     assert "Planning with a 15% loss limit, Brokerage with no limit of its own" in \
         capsys.readouterr().out
     assert (saved()["limit"], saved()["set"]) == (None, True)
 
     # a wrong answer is asked again
-    answers[:] = ["", "abc", "5"]
+    answers[:] = ["", "", "", "abc", "5"]
     assert cli.main(args) == 0
     assert "Type a number between 0 and 100, such as 10 for 10%, or none." in \
         capsys.readouterr().out
     assert saved()["limit"] == .05
 
     # --near-limit skips the question
-    answers[:] = [""]
+    answers[:] = ["", ""]
     assert cli.main(args + ["--near-limit", "10"]) == 0
     assert "<- the household's limit" not in capsys.readouterr().out
 
     # --limit skips only the first question: prices are read before the second
-    answers[:] = ["10"]
+    answers[:] = ["", "10"]
     assert cli.main(args + ["--limit", "15"]) == 0
     out = capsys.readouterr().out
     assert out.count("Reading prices and fund data") == 1
@@ -923,7 +924,7 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert saved()["limit"] == .1
 
     # no answer: nothing planned
-    answers[:] = [""]
+    answers[:] = ["", "", ""]
     assert cli.main(args) == 1
     assert "No limit given for your taxable accounts; nothing planned." in \
         capsys.readouterr().err
@@ -1125,8 +1126,9 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
     def saved():
         return json.loads((tmp_path / "household_plan.json").read_text())
 
-    # "none" for all accounts: no household question; Enter twice keeps the file's
-    answers[:] = ["", ""]
+    # "none" for all accounts: no household question; Enter four times keeps the
+    # file's tables and limits
+    answers[:] = ["", "", "", ""]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert "The loss limit is the most your money may lose" not in out
@@ -1141,14 +1143,14 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
         None, .15, .02)
 
     # answers: 20% for the IRA, none for Brokerage
-    answers[:] = ["20", "none"]
+    answers[:] = ["", "20", "", "none"]
     assert cli.main(args) == 0
     assert "Planning with no limit for all accounts together, IRA 20% on its own, " \
            "Brokerage with no limit of its own" in capsys.readouterr().out
     assert (saved()["retirement"]["limit"], saved()["near"]["limit"]) == (.2, None)
 
     # --retirement-limit skips its question, not the next one
-    answers[:] = ["3"]
+    answers[:] = ["", "3"]
     assert cli.main(args + ["--retirement-limit", "10"]) == 0
     out = capsys.readouterr().out
     assert "IRA is your retirement account" not in out
@@ -1170,7 +1172,7 @@ def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monk
     monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
     monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
     monkeypatch.setattr(cli, "_interactive", lambda: True)
-    answers = ["none", "12", ""]
+    answers = ["", "none", "", "12", "", ""]
     monkeypatch.setattr("builtins.input", lambda prompt="": answers.pop(0))
     assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
     out = capsys.readouterr().out
@@ -1182,3 +1184,116 @@ def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monk
                      "none", "--retirement-limit", "12", "--near-limit", "4"]) == 0
     assert "Planning with no limit for all accounts together, IRA 12% on its own, " \
            "Brokerage 4% on its own" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# which loss limits each table compares: the lowest, the highest and the step
+# --------------------------------------------------------------------------
+def _limits(rows):
+    return [None if r["limit"] is None else round(r["limit"], 6) for r in rows]
+
+
+@pytest.mark.parametrize("text, limits", [
+    ("1% to 5% in steps of 1%", (.01, .02, .03, .04, .05)),
+    ("0.5 3 0.5", (.005, .01, .015, .02, .025, .03)),        # 0.5 is 0.5% here
+    ("2% to 9% in steps of 3%", (.02, .05, .08, .09)),       # the highest is always a row
+    ([5, 30, 5], (.05, .10, .15, .20, .25, .30)),
+    ("4,4,1", (.04,)),
+])
+def test_reading_the_limits_to_compare(text, limits):
+    assert schema.parse_ladder(text).limits() == pytest.approx(limits)
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("1 5", "give three numbers, the lowest limit, the highest and the step"),
+    ("5 1 1", "the lowest limit, 5%, is above the highest, 1%"),
+    ("1 5 0", "the step must be above 0%"),
+    ("0 5 1", "the lowest limit must be above 0%"),
+    ("1 100 10", "the highest limit must be below 100%"),
+    ("0.5 20 0.5", "that makes 40 limits, each a plan of its own; the most is 20"),
+])
+def test_limits_to_compare_that_cant_be_used(text, problem):
+    with pytest.raises(ValueError) as exc:
+        schema.parse_ladder(text)
+    assert problem in str(exc.value)
+
+
+def test_the_file_sets_the_limits_to_compare():
+    s = soon_and_later({"loss_limits_to_compare_taxable_accounts":
+                        "2% to 6% in steps of 2%"}).settings
+    assert s.near_term_table.limits() == pytest.approx((.02, .04, .06))
+    assert s.limit_table == schema.DEFAULT_LADDERS["limit_table"]
+    assert [schema.Settings().limit_table.text(), schema.Settings().retirement_table.text(),
+            schema.Settings().near_term_table.text()] == [
+        "5% to 20% in steps of 5%", "5% to 30% in steps of 5%", "1% to 5% in steps of 1%"]
+    with pytest.raises(schema.InputError) as exc:
+        soon_and_later({"loss_limits_to_compare_all_accounts": "5% to 20%"})
+    assert ("settings.loss_limits_to_compare_all_accounts: give three numbers"
+            in str(exc.value))
+
+
+def test_the_report_tables_compare_the_limits_you_choose(market):
+    res = plan(soon_and_later({"loss_limits_to_compare_all_accounts": "10 20 10",
+                               "loss_limits_to_compare_taxable_accounts": "2 6 2"}), market)
+    assert _limits(res["limit_table"]) == [.10, .15, .20]          # yours, 15%, is added
+    assert _limits(res["near_table"]) == [.02, .04, .06, .15, None]  # and the household's
+    res = plan(apart(**{"loss_limits_to_compare_retirement_accounts": "10% to 40% in steps "
+                                                                      "of 10%"}), market)
+    assert _limits(res["retirement_table"]) == [.10, .15, .20, .30, .40, None]
+
+
+def test_plan_asks_which_limits_to_compare(market, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps({"settings": {
+        "max_loss_in_one_year_all_accounts": "none",
+        "max_loss_in_one_year_retirement_accounts": "15%",
+        "max_loss_in_one_year_taxable_accounts": "2%"}, **SOON}))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers, prompts = [], []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+    monkeypatch.setattr("builtins.input", answer)
+    args = ["plan", str(path), "--out", str(tmp_path), "--no-whatif"]
+
+    def first_column(out):
+        block = out.split("The plan at these limits for Brokerage")[1].split("\n\n", 1)[1]
+        rows = []
+        for line in block.splitlines()[1:]:
+            if not line.startswith("  "):
+                break
+            rows.append(line.split()[0])
+        return rows
+
+    # Enter keeps the IRA's table; a wrong answer is asked again; "2 6 2" is 2% to 6%
+    # in steps of 2%, and the report's table uses the same rows
+    answers[:] = ["", "", "1 2", "2 6 2", ""]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "Limits to compare for IRA" in prompts[0]
+    assert "[Enter: 5% to 30% in steps of 5%]" in prompts[0]
+    assert "[Enter: 1% to 5% in steps of 1%]" in prompts[2]
+    assert ("Give three numbers, the lowest limit, the highest and the step, such as "
+            '"1% to 5% in steps of 1%".') in out
+    assert first_column(out) == ["2%", "4%", "6%", "none"]
+    saved = json.loads((tmp_path / "household_plan.json").read_text())
+    assert _limits(saved["near_table"]) == [.02, .04, .06, None]
+    assert _limits(saved["retirement_table"]) == [.05, .10, .15, .20, .25, .30, None]
+
+    # --near-table sets the rows and skips that question, not the limit's
+    prompts.clear()
+    answers[:] = ["", "", ""]
+    assert cli.main(args + ["--near-table", "1,3,1"]) == 0
+    assert first_column(capsys.readouterr().out) == ["1%", "2%", "3%", "none"]
+    assert sum("Limits to compare" in p for p in prompts) == 1
+
+    # three numbers are needed on the command line too
+    with pytest.raises(SystemExit):
+        cli.main(args + ["--near-table", "1,2"])
+    assert "give three numbers" in capsys.readouterr().err
