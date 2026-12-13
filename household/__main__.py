@@ -51,6 +51,10 @@ from . import importer, schema
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "private",
                             "household.json")
 
+# printed above each table of limits that `plan` shows
+GAIN_NOTE = ("\"Expected gain\" is what all your accounts together are expected to earn\n"
+             "in an average year with that plan.")
+
 
 def _parse_limit(text: str) -> float | None:
     """A loss limit written 10, 10%, 12.5% or 0.1; None if it isn't one.  Numbers
@@ -156,9 +160,9 @@ def _ask_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
     before()
     rows = loss_limit_choices(hh, market, tax_budget=tax_budget)
     print("\nThe plan at these limits, measured with calendar-year returns (the check with "
-          "daily prices\nmay lower the stocks a little more):\n")
+          "daily prices\nmay lower the stocks a little more).\n" + GAIN_NOTE + "\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
-          f"{'Expected gain a year':>21}  {'Tax due now':>11}")
+          f"{'Expected gain':>21}  {'Tax due now':>11}")
     for r in rows:
         loss = ("" if r["worst"] is None else
                 f"{r['worst_year']}: {r['worst']:.1%} ({money(-r['worst'] * r['your_money'])})")
@@ -202,11 +206,11 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None, *, ask_rows: boo
              else f"the account{'' if one else 's'} listed under "
                   f"{schema.SETTING_NAMES['retirement_accounts']}")
     whole = s.limit < schema.NO_LIMIT
-    its = "its" if one else "their"
+    these = "this account" if one else "these accounts"
     print(f"\n{who} {are} {which}: money for later, with years to recover from a bad "
           f"one.\n"
-          + (f"The household's {_limit_text(s.limit)} limit covers {them} too; a limit of "
-             f"{its} own adds a second\none, on {its} money alone." if whole else
+          + (f"The household's {_limit_text(s.limit)} limit covers {them} too; a limit for "
+             f"{these} adds a second\none, counted on the value of {these} alone." if whole else
              f"With no limit for all accounts together, this limit sets how much of {them} "
              f"goes\ninto stocks."))
     if ask_rows:
@@ -217,9 +221,9 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None, *, ask_rows: boo
     before()
     rows = retirement_choices(hh, market, tax_budget=tax_budget)
     print(f"\nThe plan at these limits for {who}{'' if one else ' together'} "
-          f"(calendar years only):\n")
+          f"(calendar years only).\n{GAIN_NOTE}\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
-          f"{'Household gain a year':>22}  {'Tax due now':>11}")
+          f"{'Expected gain':>22}  {'Tax due now':>11}")
     for r in rows:
         g = r["retirement"]
         loss = ("" if g["worst"] is None else
@@ -282,9 +286,9 @@ def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = Tr
     rows = near_term_choices(hh, market, tax_budget=tax_budget)
     print(f"\nThe plan at these limits for {who}{'' if one else ' together'}"
           + (f", the household at {_limit_text(s.limit)}" if s.limit < schema.NO_LIMIT else "")
-          + " (calendar years only):\n")
+          + f" (calendar years only).\n{GAIN_NOTE}\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
-          f"{'Household gain a year':>22}  {'Tax due now':>11}  {'Stocks sold':>11}")
+          f"{'Expected gain':>22}  {'Tax due now':>11}  {'Stocks sold':>11}")
     for r in rows:
         g = r["near"]
         loss = ("" if g["worst"] is None else
@@ -511,8 +515,7 @@ def _limits_text(hh) -> str:
     for g in (retirement(hh), near_term(hh)):
         if g is None:
             continue
-        its = "its" if len(g["accounts"]) == 1 else "their"
-        parts.append(f"none of {its} own for {g['label']}" if g["limit"] >= schema.NO_LIMIT
+        parts.append(f"none for {g['label']} alone" if g["limit"] >= schema.NO_LIMIT
                      else f"{_limit_text(g['limit'])} for {g['label']}")
     if len(parts) == 1:
         return parts[0]
