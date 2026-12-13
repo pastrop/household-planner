@@ -394,6 +394,9 @@ def _plan(args) -> int:
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
+    for w in hh.warnings:
+        if w.startswith("settings: "):
+            print(f"In your file's settings, {w[len('settings: '):]}")
     market = YahooMarket(refresh=args.refresh)
     reading = "Reading prices and fund data (cached in household/.cache) ..."
     s = hh.settings
@@ -448,8 +451,7 @@ def _plan(args) -> int:
             print("Working out the plan"
                   + ("" if args.no_whatif else " and checking it with daily prices")
                   + " ...")
-        res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif,
-                        with_simulation=not args.no_simulation)
+        res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif)
     except (schema.InputError, PlanError) as exc:
         for p in getattr(exc, "problems", [str(exc)]):
             print(f"  - {p}", file=sys.stderr)
@@ -486,11 +488,9 @@ def _plan(args) -> int:
         print(f"\n{names_text(free)} {'has' if one else 'have'} no loss limit at all, so the "
               f"plan puts {'it' if one else 'them'} where {'it is' if one else 'they are'} "
               f"expected to grow the most.")
-    if res.get("simulation"):
-        print("\nThe report's section \"Other limits over 10 years\" shows how the plan at "
-              "each other limit might do over the next 10 years.")
-    elif res.get("simulation_note"):
-        print("\n" + res["simulation_note"])
+    if res.get("account_checks"):
+        print(f"\nThe report's section \"{plan_report.ACCOUNT_CHECKS}\" checks each account "
+              f"after the trades with daily prices.")
     print(f"\nThe report is in:\n  {md}\n  {js}")
     return 0
 
@@ -601,8 +601,6 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--tax-budget", type=float,
                     help="most tax due now, in dollars; the report also shows $0 and no limit")
     pl.add_argument("--no-whatif", action="store_true", help="skip what-if's daily-data checks")
-    pl.add_argument("--no-simulation", action="store_true",
-                    help="leave out the simulation of other limits over 10 years")
     pl.add_argument("--refresh", action="store_true", help="ignore the Yahoo cache")
     t = sub.add_parser("template", help="write an example household file to fill in")
     t.add_argument("path", nargs="?", default=DEFAULT_PATH)

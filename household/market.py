@@ -4,8 +4,7 @@
 ``household/.cache/`` (metadata for 7 days, prices for 1 day) and never
 raises: a failed lookup comes back empty and the check reports the holding as
 not recognised.  Requests contain only ticker symbols.  ``rates`` reads today's
-Treasury yields (see rates.py), and ``long_history`` the yearly returns since 1928
-(see history.py): public tables, no personal data.
+Treasury yields (see rates.py): a public table, no personal data.
 
 ``StaticMarket`` serves fixed data; the tests use it, so they need no network.
 """
@@ -19,9 +18,7 @@ from typing import Any, Iterable, Protocol
 
 import pandas as pd
 
-from . import history as H
 from . import rates as R
-from .history import History
 from .rates import Rates
 
 PRICE_START = "2007-12-01"          # one month before the oldest stress year
@@ -41,9 +38,6 @@ class Market(Protocol):
 
     def rates(self) -> Rates | None:
         """Today's Treasury yields, or None without them."""
-
-    def long_history(self) -> History | None:
-        """Yearly returns of stocks, bills and bonds since 1928, or None without them."""
 
 
 def _yield(info: dict, quote_type: str) -> float | None:
@@ -134,9 +128,6 @@ class YahooMarket:
         self._rates: Rates | None = None
         self._rates_read = False
         self.rates_note: str | None = None
-        self._history: History | None = None
-        self._history_read = False
-        self.history_note: str | None = None
         os.makedirs(os.path.join(cache_dir, "meta"), exist_ok=True)
         os.makedirs(os.path.join(cache_dir, "prices"), exist_ok=True)
 
@@ -199,16 +190,6 @@ class YahooMarket:
                                    "(Yahoo's figure).")
         return self._rates
 
-    def long_history(self) -> History | None:
-        if not self._history_read:
-            self._history_read = True
-            self._history = H.load(self.cache_dir, refresh=self.refresh)
-            if self._history is None:
-                self.history_note = ("The yearly returns since 1928 could not be downloaded "
-                                     f"from {H.URL}, so the simulation of other limits is "
-                                     "left out. Run plan again later.")
-        return self._history
-
     @staticmethod
     def _download(symbols: list[str]) -> dict[str, pd.Series]:
         try:
@@ -235,15 +216,13 @@ class YahooMarket:
 
 class StaticMarket:
     """Fixed data: ``meta`` maps symbol -> meta dict; ``prices`` is a DataFrame;
-    ``rates`` today's Treasury yields (None: funds keep their Yahoo figure);
-    ``history`` the yearly returns since 1928 (None: no simulation)."""
+    ``rates`` today's Treasury yields (None: funds keep their Yahoo figure)."""
 
     def __init__(self, meta: dict[str, dict], prices: pd.DataFrame,
-                 rates: Rates | None = None, history: History | None = None):
+                 rates: Rates | None = None):
         self._meta = meta
         self._prices = prices
         self._rates = rates
-        self._history = history
 
     def meta(self, symbol: str) -> dict[str, Any]:
         m = self._meta.get(symbol)
@@ -258,6 +237,3 @@ class StaticMarket:
 
     def rates(self) -> Rates | None:
         return self._rates
-
-    def long_history(self) -> History | None:
-        return self._history

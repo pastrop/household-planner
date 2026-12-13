@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .render import (ACCOUNT_KIND, _and, _and_comma, _lim, _num, fund_yield_lines, money,
-                     pct)
-from .schema import CASH_SYMBOLS
+from .render import (ACCOUNT_KIND, _and, _and_comma, _daily_years, _lim, _num, _simulation,
+                     _skipped, fund_yield_lines, money, pct, shares_text)
+from .schema import CASH_SYMBOLS, NO_LIMIT
 
 # what each kind of account is, for the headings of the trades
 def _shares(t: dict[str, Any]) -> str:
@@ -487,7 +487,7 @@ def markdown(res: dict[str, Any]) -> str:
              f"{money(x['yearly_tax'])} |")
     push("")
 
-    _push_simulation(push, res)
+    _push_account_checks(push, res)
 
     # ---- left as it is -----------------------------------------------------
     if res["left_as_is"]:
@@ -988,331 +988,57 @@ def _same_taxable_text(x: dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------
-# the simulation of other limits over 10 years
+# the old portfolio tool's stress tests and Monte Carlo risk profile, per account
 # --------------------------------------------------------------------------
-def _signed(x: float) -> str:
-    """+$1,234, -$1,234 or $0."""
-    m = money(x)
-    return m if m in ("$0", "—") or m.startswith("-") else "+" + m
+ACCOUNT_CHECKS = "Stress tests and Monte Carlo risk profile of each account"
 
 
-def _share(x: float) -> str:
-    return f"{x * 100:.0f}%"
-
-
-def _column_notes(cols: list[dict[str, Any]], sim: dict[str, Any]) -> list[str]:
-    """What each column of stock returns means, one line per kind."""
-    n = sim["years"]
-    middle = [c["label"] for c in cols if c["kind"] == "middle"]
-    out = []
-    for c in cols:
-        if c["kind"] == "middle":
-            if c["label"] == middle[0]:     # one line for all of them
-                out.append(f"**{_and(middle)}:** the median compound annual growth rate of "
-                           f"stocks over {n} years.")
-        elif c["kind"] == "planner":
-            out.append(f"**{c['label']}:** the planner's stock return, used the way the "
-                       f"planner uses it: as the arithmetic mean of single-year returns. The "
-                       f"median compound annual growth rate over {n} years is then only "
-                       f"{pct(c['middle'])}.")
-        elif c["kind"] == "history":
-            out.append(_history_note(c, sim))
-        elif c["kind"] == "range":
-            like = (f"as in the column{'s' if len(middle) > 1 else ''} {_and(middle)}"
-                    if middle else "as in a column with that rate")
-            out.append(f"**{c['label']}:** each path gets its own rate, drawn from a uniform "
-                       f"distribution over this range, and its stock returns are scaled to "
-                       f"that rate, {like}.")
-    return out
-
-
-def _history_note(c: dict[str, Any], sim: dict[str, Any]) -> str:
-    """The History column: the S&P 500's actual years, the median and the mean of the
-    paths, and the skew that sets them apart."""
-    h, n, paths = sim["history"], sim["years"], f"{sim['paths']:,}"
-    span = f"{h['first']}-{h['last']}"
-    whole, mid = round(h["stocks_compound"] * 100, 1), round(c["middle"] * 100, 1)
-    text = (f"**{c['label']}:** the S&P 500's actual yearly returns, with dividends. Over "
-            f"{n} years, the median path grows {mid:.1f}% a year.")
-    if c.get("mean") is None:
-        return text + (f" The S&P 500's compound annual growth rate over {span} was "
-                       f"{whole:.1f}%.")
-    mean = round(c["mean"] * 100, 1)
-    text += (f" The mean of all {paths} paths is {mean:.1f}% a year"
-             + (f", close to the S&P 500's compound annual growth rate of {whole:.1f}% over "
-                f"{span}." if abs(mean - whole) <= 0.5 else
-                f"; the S&P 500's compound annual growth rate over {span} was {whole:.1f}%."))
-    if c.get("low") is None or c.get("high") is None:
-        return text
-    lo, hi = round(c["low"] * 100, 1), round(c["high"] * 100, 1)
-    below, above = round(mid - lo, 1), round(hi - mid, 1)
-    if mean < mid and below > above:
-        return text + (f" The mean is below the median because the distribution is skewed to "
-                       f"the left: the 10th percentile, {lo:.1f}% a year, is {below:.1f} points "
-                       f"below the median, while the 90th percentile, {hi:.1f}% a year, is "
-                       f"only {above:.1f} points above it.")
-    if mean > mid and above > below:
-        return text + (f" The mean is above the median because the distribution is skewed to "
-                       f"the right: the 90th percentile, {hi:.1f}% a year, is {above:.1f} "
-                       f"points above the median, while the 10th percentile, {lo:.1f}% a "
-                       f"year, is only {below:.1f} points below it.")
-    return text + (f" The 10th percentile is {lo:.1f}% a year, and the 90th percentile is "
-                   f"{hi:.1f}% a year.")
-
-
-def _how_paths(sim: dict[str, Any]) -> str:
-    """One paragraph: how the simulated paths are made."""
-    h, n, paths, run = sim["history"], sim["years"], f"{sim['paths']:,}", sim["mean_run"]
-    bad = [f"{a}-{b}" for a, b in ((1929, 1932), (2000, 2002))
-           if h["first"] <= a and b <= h["last"]]
-    together = (f", and bad periods such as {_and(bad)} stay together" if bad else "")
-    return (f"**How the paths are made.** The {paths} paths of {n} years are drawn from the "
-            f"actual years {h['first']}-{h['last']} with a stationary bootstrap. A path starts "
-            f"in a year picked at random and continues through the years after it (after "
-            f"{h['last']}, it continues at {h['first']}); after each year, with probability "
-            f"1/{run}, it jumps to another year picked at random instead. So the blocks of "
-            f"consecutive years are {run} years long on average{together}. In each year of a "
-            f"path, stocks get the "
-            f"S&P 500's return in that year, with dividends; bond funds get that year's bond "
-            f"returns, shifted so that their mean is what each fund yields today; and cash "
-            f"earns today's {pct(sim['cash_yield'], digits=2)} a year (except in the tables "
-            f"\"If cash rates change\"). Each plan's holdings grow along every path, year by "
-            f"year, after the yearly tax on dividends and interest in taxable accounts. Every "
-            f"plan goes through the same {paths} paths, so the plans differ only in what they "
-            f"hold.")
-
-
-def _row_group(x: dict[str, Any], key: str) -> dict[str, Any]:
-    """A table row's numbers for its own group of accounts (the household's for the
-    all-accounts table)."""
-    if key == "near_table":
-        return x["near"]
-    if key == "retirement_table":
-        return x["retirement"]
-    return x
-
-
-def _push_simulation(push, res: dict[str, Any]) -> None:
-    """Each table of other limits run through the same simulated 10-year paths."""
-    sim = res.get("simulation")
-    if not sim:
-        if res.get("simulation_note"):
-            push("## Other limits over 10 years")
-            push("")
-            push(res["simulation_note"])
-            push("")
+def _push_account_checks(push, res: dict[str, Any]) -> None:
+    """What-if's checks on each account on its own, after the trades: the past bad
+    years with daily prices, and the Monte Carlo risk profile."""
+    checks = res.get("account_checks")
+    push(f"## {ACCOUNT_CHECKS}")
+    push("")
+    if checks is None:
+        push("These checks didn't run, because you turned them off with --no-whatif.")
+        push("")
         return
-    cols, h = sim["columns"], sim["history"]
-    main = next((c for c in cols if c["kind"] == "history"), cols[0])
-    n, paths = sim["years"], f"{sim['paths']:,}"
-    cash = pct(sim["cash_yield"], digits=2)
-    push(f"## Other limits over {n} years: {paths} simulated paths")
+    push("The what-if tool checks each account on its own, as it will be after the trades. It "
+         "uses actual daily prices and changes none of them. It counts each holding by its "
+         "share of the account and keeps those shares the same every day, as if you sold a "
+         "little of what rose and bought a little of what fell each day. A holding whose price "
+         "data doesn't reach back to 2008 is replaced, in every year, by a similar fund with a "
+         "longer history.")
     push("")
-    push(f"The tables of other limits above show how each limit's plan would have done in "
-         f"the worst past year. This section looks {n} years ahead instead: it follows each "
-         f"limit's plan along the same {paths} simulated {n}-year paths and compares it with "
-         f"your plan. Taxes are counted as in the rest of this report.")
-    push("")
-    push(_how_paths(sim))
-    push("")
-    push("### The stock returns tried")
-    push("")
-    push(f"Each column of the tables below lets stocks grow at a different rate. To give a "
-         f"column its rate, every year's stock growth (1 plus the return) on every path is "
-         f"multiplied by the same number, so every column has the same good and bad years; in "
-         f"a column with a higher rate, each year is a little better. A rate can mean two "
-         f"things: the arithmetic mean of single-year returns, or the compound annual growth "
-         f"rate over {n} years. Volatility makes the second lower: +30% one year and -10% the "
-         f"next have an arithmetic mean of +10%, but $100 becomes $117, a compound annual "
-         f"growth rate of 8.2%. The table gives both: the median, over the {paths} paths, of "
-         f"the compound annual growth rate over {n} years, and the mean of all single-year "
-         f"returns.")
-    push("")
-    push(f"| Column | Median compound annual growth rate over {n} years | Mean single-year "
-         f"return |")
-    push("|---|---:|---:|")
-    for c in cols:
-        push(f"| {c['label']} | {pct(c['middle'])} | {pct(c['average'])} |")
-    push("")
-    for line in _column_notes(cols, sim):
-        push(f"- {line}")
-    push("")
-    head = " | ".join(c["label"] for c in cols)
-    rule = "---:|" * len(cols)
-    bad_years = _and([str(y["year"]) for y in res["after"]["years"]])
-    for t in sim["tables"]:
-        key = t["key"]
-        plan_rows = res.get(key) or []
-        everyone = key == "limit_table"
-        group = "all your accounts together" if everyone else t["label"]
-        source = "Other loss limits" if everyone else f"Other limits for {t['label']}"
-        push(f"### {'All your accounts' if everyone else t['label']} at other limits")
+    for c in checks:
+        push(f"### {c['account']}")
         push("")
-
-        def lim(x):
-            text = "none" if x["limit"] is None else _lim(x["limit"])
-            return text + (" (yours)" if x["yours"] else "")
-
-        def cells(row, case, horizon, kind="middle"):
-            out = []
-            for c in cols:
-                if row["yours"]:
-                    m = (row.get("money") or {}).get(case, {}).get(c["key"], {}).get(str(horizon))
-                    out.append("your plan" if m is None else money(m["median"])
-                               if kind == "middle" else f"{money(m['bad'])} / {money(m['good'])}")
-                    continue
-                v = row["vs"][case][c["key"]][str(horizon)]
-                out.append(f"{_signed(v['median'])} ({_share(v['behind'])})" if kind == "middle"
-                           else f"{_signed(v['bad'])} / {_signed(v['good'])}")
-            return out
-
-        mine = next((r for r in t["rows"] if r["yours"]), {})
-        start = (f" Your plan starts at {money(mine['start'])}: your money after the trades "
-                 f"and their tax." if mine.get("start") is not None else "")
-        push(f"**After {n} years: median.** On each of the {paths} paths, each plan ends with "
-             f"some amount of money. In the row of your plan, each cell is the median of that "
-             f"amount for all your accounts together, with stocks growing as in that column; "
-             f"as everywhere in this report, traditional accounts count after the tax due when "
-             f"you withdraw from them.{start} In each other row, each cell is the median, over "
-             f"the same paths, of how much more (+) or less (-) money you would have with that "
-             f"row's limit than with your plan; this is not the same as the difference between "
-             f"the two plans' medians. In brackets: the probability that that row's plan ends "
-             f"with less money than your plan, that is, the share of the paths on which it "
-             f"does.")
+        wi = c["whatif"]
+        if not wi.get("performed"):
+            push(f"These checks didn't run, because {_skipped(wi)}.")
+            push("")
+            continue
+        limit = c["limit"]
+        if limit is None:
+            text = "No loss limit covers this account, so its years aren't judged."
+        elif c["together"]:
+            text = (f"The limit that covers this account is {_lim(limit)}, for {c['covers']} "
+                    f"together. So this account alone can lose more than {_lim(limit)} in a "
+                    f"year, as long as {c['covers']} together lose no more than "
+                    f"{_lim(limit)}.")
+        else:
+            text = f"The limit for this account is {_lim(limit)}."
+        push(f"After the trades, this account holds {money(c['value'])}. {text}")
         push("")
-        push(f"| Limit | In stocks | {head} |")
-        push(f"|---|---:|{rule}")
-        for row, x in zip(t["rows"], plan_rows):
-            g = _row_group(x, key)
-            push(f"| {lim(row)} | {pct(g['stocks_share'])} | "
-                 + " | ".join(cells(row, "today", 10)) + " |")
+        push(f"- **Each holding's share of this account:** {shares_text(wi['alloc'])}.")
+        if wi["model_alloc"] != wi["alloc"]:
+            push(f"- **The same, with the funds that stand in for holdings:** "
+                 f"{shares_text(wi['model_alloc'])}.")
+        for n in wi.get("notes") or []:
+            push(f"- {n}")
         push("")
-        push(f"**After {n} years: 10th and 90th percentiles.** Each cell shows the 10th "
-             f"percentile and the 90th percentile; 8 paths in 10 end between the two. As in the "
-             f"first table, the row of your plan shows the money in all your accounts together, "
-             f"and each other row how much more (+) or less (-) money you would have than with "
-             f"your plan.")
-        push("")
-        push(f"| Limit | {head} |")
-        push(f"|---|{rule}")
-        for row in t["rows"]:
-            push(f"| {lim(row)} | " + " | ".join(cells(row, "today", 10, "range")) + " |")
-        push("")
-        push("**After 1 year: median**, as in the first table but after 1 year: for your plan, "
-             "the median of the money in all your accounts together; for each other row, the "
-             "median of how much more (+) or less (-) money you would have than with your plan, "
-             "and in brackets the probability that that row's plan has less money than your "
-             "plan.")
-        push("")
-        push(f"| Limit | {head} |")
-        push(f"|---|{rule}")
-        for row in t["rows"]:
-            push(f"| {lim(row)} | " + " | ".join(cells(row, "today", 1)) + " |")
-        push("")
-        stocks_how = ("as they did in history (the column \"History\" in the tables above)"
-                      if main["kind"] == "history" else
-                      f"as in the column \"{main['label']}\" in the tables above")
-        push(f"**Maximum drawdown within {n} years.** On each path, the maximum drawdown is "
-             f"the largest fall in the value of {group} from a year-end high to a later "
-             f"year-end low. For example, if the value reaches $800,000 at the end of year 2 "
-             f"and falls to $600,000 by the end of year 5, the drawdown is $200,000, or 25% of "
-             f"the $800,000. Falls that recover within a year are not counted, because the "
-             f"paths have one value a year. In this table, stocks grow {stocks_how}. The "
-             f"columns:")
-        push("")
-        push(f"- **Worst past year:** the loss of {group} in the worst of the past bad years "
-             f"{bad_years}, from the table \"{source}\", to compare with.")
-        push(f"- **Median, 90th percentile and 99th percentile:** these statistics of the "
-             f"maximum drawdown over the {paths} paths.")
-        push("- **90th percentile, any stock return:** the 90th percentile with stocks growing "
-             "as in each column of the tables above: the smallest and the largest of these.")
-        push("")
-        push("In brackets: the same statistic for the drawdown measured as a percentage of the "
-             "high it fell from.")
-        push("")
-        push("| Limit | Worst past year | Median | 90th percentile | 90th percentile, any stock "
-             "return | 99th percentile |")
-        push("|---|---|---:|---:|---:|---:|")
-        for row, x in zip(t["rows"], plan_rows):
-            g = _row_group(x, key)
-            worst = g.get("worst")
-            past = (f"{g['worst_year']}: {pct(worst, True)} ({money(worst * g['your_money'])})"
-                    if worst is not None else "—")
-            f = row["falls"][main["key"]]
-            every = [row["falls"][c["key"]]["one_in_10"] for c in cols]
-            push(f"| {lim(row)} | {past} | {money(f['middle'])} ({_share(f['middle_share'])}) | "
-                 f"{money(f['one_in_10'])} ({_share(f['one_in_10_share'])}) | "
-                 f"{money(min(every))} to {money(max(every))} | "
-                 f"{money(f['one_in_100'])} ({_share(f['one_in_100_share'])}) |")
-        push("")
-        push(f"**If cash rates change.** The tables above keep cash at today's {cash} for all "
-             f"{n} years. Here cash earns today's rate in the first year, and after that the "
-             f"Treasury bill rate of the past year the path is in ({pct(h['bills_average'])} a "
-             f"year on average over {h['first']}-{h['last']}). Each cell shows the median "
-             f"after {n} years, as in the first table.")
-        push("")
-        push(f"| Limit | {head} |")
-        push(f"|---|{rule}")
-        for row in t["rows"]:
-            push(f"| {lim(row)} | " + " | ".join(cells(row, "bills", 10)) + " |")
-        push("")
-    push("### More about the paths, and what they leave out")
-    push("")
-    push("- **Data:** the yearly returns of the S&P 500 (with dividends), 3-month Treasury "
-         "bills, 10-year Treasury bonds and Baa corporate bonds come from Aswath Damodaran's "
-         "table at NYU Stern.")
-    push("- **Stocks:** every holding that isn't cash or bonds is treated as the S&P 500, "
-         "including international, sector, real-estate, commodity and option-income funds.")
-    singles, short = sim.get("single_stocks") or [], sim.get("single_stocks_as_index") or []
-    parts = []
-    if singles:
-        one = len(singles) == 1
-        it, its = ("it", "its") if one else ("they", "their")
-        whose = "its" if one else "each one's"
-        spans = {(x["first"], x["last"]) for x in singles}
-        years = (f"{singles[0]['first']}-{singles[0]['last']}" if len(spans) == 1 else
-                 _and([f"{x['symbol']} {x['first']}-{x['last']}" for x in singles]))
-        parts.append(f"{_and([x['symbol'] for x in singles])} "
-                     f"{'does' if one else 'do'} as much better or worse than the S&P 500 "
-                     f"each year as {it} did against SPY in one of {its} past years "
-                     f"({years}), picked at random. {its.title()} past lead over SPY is taken "
-                     f"out, so that {whose} mean yearly return equals the S&P 500's. This "
-                     f"extra volatility lowers the median (see \"The stock returns "
-                     f"tried\").")
-    if short:
-        one = len(short) == 1
-        parts.append(f"{_and(short)} {'has' if one else 'have'} less than 5 years of prices, "
-                     f"so {'it is' if one else 'they are'} treated as the S&P 500.")
-    if parts:
-        push("- **Single companies:** " + " ".join(parts))
-    b = sim["bonds"]
-    mix = b["mix"]
-    own = b.get("own_years")
-    push("- **Bonds:** "
-         + (f"bond funds get AGG's own yearly returns for {own[0]}-{own[1]}. For earlier "
-            f"years, they get " if own else "bond funds get ")
-         + f"the returns of a mix chosen to match AGG's past returns as closely as possible: "
-           f"{mix['treasury']:.0%} 10-year Treasury bonds, {mix['baa']:.0%} Baa corporate "
-           f"bonds and {mix['bills']:.0%} Treasury bills. Each bond fund's returns are then "
-           f"shifted so that their mean is what the fund yields today.")
-    push(f"- **Cash:** each cash holding earns what it pays today. In the tables \"If cash "
-         f"rates change\", cash earns today's rate in the first year and, after that, the "
-         f"Treasury bill rate of each past year picked for the path; a holding that pays more "
-         f"or less than {cash} today earns more or less in the same proportion.")
-    push(f"- **Taxes and costs:** as in the rest of this report, the tax on dividends and "
-         f"interest in taxable accounts is paid every year, and the tax on gains that haven't "
-         f"been sold is not subtracted. Each row starts from its plan's holdings after the "
-         f"trades, less its tax due now and {pct(res['trade_cost'])} of the amount it "
-         f"trades. No money is added or taken out during the {n} years.")
-    fl = sim["index_falls"]
-    push(f"- **Drawdowns:** the simulated paths have larger drawdowns than real decades did. "
-         f"The 90th percentile of the S&P 500's own maximum drawdown within {n} years is "
-         f"{_share(fl['paths_one_in_10'])} on the paths, against "
-         f"{_share(fl['real_one_in_10'])} for the actual {n}-year periods since {h['first']}. "
-         f"The difference comes from paths that join bad years from different decades.")
-    push(f"- **Today's prices:** the simulation doesn't make stock returns depend on how "
-         f"expensive stocks are today. Each column's rate applies to all {n} years.")
-    push("- **To choose the columns,** set \"stock_returns_to_simulate\" in the settings of "
-         "your household file, for example [\"history\", \"12%\"], or \"none\" to leave this "
-         "section out. To leave it out for one run only, use `plan --no-simulation`.")
-    push("")
+        out = wi.get("result") or {}
+        _daily_years(push, out.get("loss_floor") or {}, NO_LIMIT if limit is None else limit,
+                     level="####", whose="this account", owner="the")
+        _simulation(push, out.get("risk_profile") or {}, level="####", whose="this account",
+                    invested="as it will be invested after the trades")

@@ -200,29 +200,39 @@ def _skipped(block: dict[str, Any]) -> str:
     return SKIPPED.get(why, why)
 
 
+def shares_text(alloc: dict[str, float]) -> str:
+    """'VOO 50.0%, BND 20.0% and SHV under 0.1%': each holding's share."""
+    return _and([f"{t} {pct(w) if w >= 0.0005 else 'under 0.1%'}"
+                 for t, w in alloc.items() if w > 0])
+
+
 def _stand_in_list(subs: list[dict[str, Any]]) -> str:
     """'SPY for VOO and SHV for VUSXX'."""
     return _and([f"{x['proxy']} for {x['original']}" for x in subs])
 
 
-def _daily_years(push, lf: dict[str, Any], limit: float) -> None:
+def _daily_years(push, lf: dict[str, Any], limit: float, *, level: str = "###",
+                 whose: str = "your money", owner: str = "your") -> None:
+    """The past bad years with daily prices (what-if's loss_floor).  ``whose``: what
+    is checked ("your money", "this account"); ``owner``: whose limit ("your", "the")."""
     limited = limit < NO_LIMIT
-    push("### Past bad years, with daily prices")
+    push(f"{level} Past bad years, with daily prices")
     push("")
     per_year = lf.get("per_year") or []
     if not lf.get("performed") or not per_year:
         push(f"This check didn't run, because {_skipped(lf)}.")
         push("")
         return
-    push("The return of your money over each calendar year, with each holding's share kept the "
-         "same every day. \"Largest fall\" is the most your money fell during the year from its "
-         "highest point so far. A year in which price data covers less than 90% of your money "
-         "isn't counted.")
+    push(f"The return of {whose} over each calendar year, with each holding's share kept the "
+         f"same every day. \"Largest fall\" is the most {whose} fell during the year from its "
+         f"highest point so far. A year in which price data covers less than 90% of {whose} "
+         f"isn't counted.")
     push("")
-    head = "| Year | Return | Largest fall within the year | Your money with price data |"
+    head = (f"| Year | Return | Largest fall within the year | {whose[0].upper() + whose[1:]} "
+            f"with price data |")
     sep = "|---|---:|---:|---:|"
     if limited:
-        head += f" Within your {_lim(limit)} limit? |"
+        head += f" Within {owner} {_lim(limit)} limit? |"
         sep += "---|"
     push(head)
     push(sep)
@@ -246,10 +256,13 @@ def _daily_years(push, lf: dict[str, Any], limit: float) -> None:
         push("")
 
 
-def _simulation(push, risk: dict[str, Any]) -> None:
+def _simulation(push, risk: dict[str, Any], *, level: str = "###", whose: str = "your money",
+                invested: str = "as it is invested now") -> None:
+    """What-if's Monte Carlo risk profile (its risk_profile): a block bootstrap of
+    actual daily returns, nothing scaled."""
     horizons = risk.get("horizons") or []
     yrs = [int(h.get("horizon_years", 0) or 0) for h in horizons]
-    push("### Where your money might be after "
+    push(f"{level} Where {whose} might be after "
          + (_and([str(y) for y in yrs]) + (" year" if yrs == [1] else " years")
             if yrs else "the next years"))
     push("")
@@ -258,7 +271,7 @@ def _simulation(push, risk: dict[str, Any]) -> None:
         push("")
         return
     months = round((risk.get("block_days") or 126) / 21)
-    text = (f"The what-if tool simulates {int(risk.get('n_sims') or 0):,} paths for your money "
+    text = (f"The what-if tool simulates {int(risk.get('n_sims') or 0):,} paths for {whose} "
             f"with a block bootstrap: each path joins blocks of about {months} months of actual "
             f"daily returns, picked at random between {day_text(risk.get('sample_start'))} and "
             f"{day_text(risk.get('sample_end'))}")
@@ -269,11 +282,14 @@ def _simulation(push, risk: dict[str, Any]) -> None:
         text += (", a period that leaves out 2008"
                  + (f", because the price data of {lt} starts later" if lt else "")
                  + ". So the 5th and 1st percentiles below are probably too mild.")
-    text += (" Each holding's share of your money stays the same every day, and taxes and "
-             "trading costs are left out.")
+    text += (f" Each holding's share of {whose} stays the same every day, and taxes and "
+             f"trading costs are left out.")
     if risk.get("annualized_return") is not None:
-        text += (f" Over that period, your money, as it is invested now, would have grown "
-                 f"{pct(risk['annualized_return'])} a year.")
+        text += (f" Over that period, {whose}, {invested}, would have grown "
+                 f"{pct(risk['annualized_return'])} a year"
+                 + (f", with an annualized volatility (standard deviation) of "
+                    f"{pct(risk['annualized_vol'])}" if risk.get("annualized_vol") else "")
+                 + ".")
     subs = risk.get("proxy_substitutions") or []
     if subs:
         text += f" Funds that stand in for holdings: {_stand_in_list(subs)}."
@@ -282,21 +298,21 @@ def _simulation(push, risk: dict[str, Any]) -> None:
     if dropped:
         text += f" Left out, because they have no price data: {_and(dropped)}."
     elif cov < 0.995:
-        text += (f" Holdings that are {pct(1 - cov, digits=0)} of your money are left out, "
+        text += (f" Holdings that are {pct(1 - cov, digits=0)} of {whose} are left out, "
                  f"because they have no price data.")
     push(text)
     push("")
     if not horizons:
         return
-    push("| After | Median | Probability of ending with less than you started | 5th "
+    push("| After | Median | Mean | Probability of ending with less than you started | 5th "
          "percentile | 1st percentile |")
-    push("|---|---:|---:|---:|---:|")
+    push("|---|---:|---:|---:|---:|---:|")
     for h, y in zip(horizons, yrs):
         push(f"| {y} year{'s' if y != 1 else ''} | {pct(h.get('median'), True)} | "
-             f"{pct(h.get('prob_end_down'), digits=0)} | {pct(h.get('bad_5th'), True)} | "
-             f"{pct(h.get('severe_1st'), True)} |")
+             f"{pct(h.get('mean'), True)} | {pct(h.get('prob_end_down'), digits=0)} | "
+             f"{pct(h.get('bad_5th'), True)} | {pct(h.get('severe_1st'), True)} |")
     push("")
-    push("Each number is the total change of your money over that time, not a yearly rate.")
+    push(f"Each number is the total change of {whose} over that time, not a yearly rate.")
     push("")
 
 
@@ -353,11 +369,10 @@ def _whatif_section(push, res: dict[str, Any], limit: float) -> None:
          "below, a holding whose price data doesn't reach back to 2008 is replaced, in every "
          "year, by a similar fund with a longer history.")
     push("")
-    push("- **Each holding's share of your money:** "
-         + _and([f"{t} {pct(w)}" for t, w in wi["alloc"].items()]) + ".")
+    push(f"- **Each holding's share of your money:** {shares_text(wi['alloc'])}.")
     if wi["model_alloc"] != wi["alloc"]:
-        push("- **The same, with the funds that stand in for holdings:** "
-             + _and([f"{t} {pct(w)}" for t, w in wi["model_alloc"].items()]) + ".")
+        push(f"- **The same, with the funds that stand in for holdings:** "
+             f"{shares_text(wi['model_alloc'])}.")
     for n in wi.get("notes") or []:
         push(f"- {n}")
     push("")

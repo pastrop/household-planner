@@ -1467,3 +1467,84 @@ def test_plan_asks_which_limits_to_compare(market, tmp_path, monkeypatch, capsys
     with pytest.raises(SystemExit):
         cli.main(args + ["--near-table", "1,2"])
     assert "give three numbers" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# the old portfolio tool's stress tests and Monte Carlo risk profile, per account
+# --------------------------------------------------------------------------
+def test_each_account_is_checked_on_its_own(market, monkeypatch):
+    seen = []
+
+    def whatif(positions, s, total):
+        seen.append(({p.account.name for p in positions}, s.limit))
+        return th.WHATIF
+    monkeypatch.setattr(planner.K, "run_whatif", whatif)
+    limits = [(.15, "all your accounts", ["Brokerage", "IRA"]), (.05, "Brokerage", ["Brokerage"])]
+    out = planner.each_account_check(soon_and_later(), market, th.TODAY, th.CHAINS, limits)
+    # one check per account, each on that account alone, judged by the lowest limit
+    # that covers it
+    assert seen == [({"Brokerage"}, .05), ({"IRA"}, .15)]
+    assert [(c["account"], c["limit"], c["covers"], c["together"]) for c in out] == [
+        ("Brokerage", .05, "Brokerage", False), ("IRA", .15, "all your accounts", True)]
+    assert [round(c["value"]) for c in out] == [100_000, 400_000]
+    assert out[0]["whatif"] is th.WHATIF
+    # an account no limit covers is checked too, and not judged
+    (free,) = planner.each_account_check(soon_and_later(), market, th.TODAY, th.CHAINS,
+                                         [(.05, "Brokerage", ["Brokerage"])])[1:]
+    assert (free["account"], free["limit"]) == ("IRA", None) and seen[-1] == ({"IRA"}, 1.0)
+
+
+def test_the_report_shows_each_accounts_checks(soon):
+    checks = [{"account": "Brokerage", "type": "taxable", "value": 100_000.0, "limit": .05,
+               "covers": "Brokerage", "together": False, "whatif": th.WHATIF},
+              {"account": "IRA", "type": "traditional", "value": 400_000.0, "limit": .15,
+               "covers": "all your accounts", "together": True, "whatif": th.WHATIF}]
+    text = plan_report.markdown({**soon, "account_checks": checks})
+    head = "## Stress tests and Monte Carlo risk profile of each account"
+    assert text.index("## If the mean yearly return of stocks") < text.index(head)
+    sec = text[text.index(head):]
+    sec = sec[:sec.index("\n## ", 1)]
+    assert "It uses actual daily prices and changes none of them." in sec
+    assert sec.index("### Brokerage") < sec.index("### IRA")
+    assert "After the trades, this account holds $100,000. The limit for this account is 5%." in sec
+    assert ("After the trades, this account holds $400,000. The limit that covers this account is "
+            "15%, for all your accounts together. So this account alone can lose more than "
+            "15% in a year, as long as all your accounts together lose no more than 15%.") in sec
+    assert "- **Each holding's share of this account:** VOO 50.0%, AAPL 20.0%, BND 20.0% and " \
+           "VUSXX 10.0%." in sec
+    assert "#### Past bad years, with daily prices" in sec
+    assert ("| Year | Return | Largest fall within the year | This account with price data | "
+            "Within the 5% limit? |") in sec
+    assert "| 2008 | -32.6% | -41.0% | 100% | **no** |" in sec
+    assert "#### Where this account might be after 1 year" in sec
+    assert ("| After | Median | Mean | Probability of ending with less than you started | 5th "
+            "percentile | 1st percentile |") in sec
+    assert "| 1 year | +15.0% | +16.0% | 14% | -15.0% | -29.0% |" in sec
+    assert ("Over that period, this account, as it will be invested after the trades, would "
+            "have grown 11.0% a year, with an annualized volatility (standard deviation) of "
+            "12.0%.") in sec
+    assert "Each number is the total change of this account over that time" in sec
+    for old in ("Other limits over 10 years", "simulated paths", "Planner's 7%", "your money"):
+        assert old not in sec, old
+    # with --no-whatif, the section says so
+    assert ("These checks didn't run, because you turned them off with --no-whatif."
+            in plan_report.markdown(soon))
+
+
+def test_the_old_simulation_setting_is_ignored_with_a_note(tmp_path, market, monkeypatch,
+                                                           capsys):
+    hh = soon_and_later({"stock_returns_to_simulate": ["history", "12%"]})
+    assert ('settings: "stock_returns_to_simulate" is no longer used, because the plan '
+            "report's simulation of other limits over 10 years was taken out. You can delete "
+            "this line.") in hh.warnings
+    # plan says so when it reads the file
+    doc = json.loads(open(th.EXAMPLE).read())
+    doc["settings"]["stock_returns_to_simulate"] = ["history"]
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps(doc))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
+    assert ("In your file's settings, \"stock_returns_to_simulate\" is no longer used, because "
+            "the plan report's simulation of other limits over 10 years was taken out. You can "
+            "delete this line.") in capsys.readouterr().out
