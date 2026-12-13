@@ -505,7 +505,7 @@ def test_plan_uses_todays_yields(core, market):
                                  "source": "today's rates"}
     text = plan_report.markdown(res)
     assert "while VUSXX pays 4.38% at today's rates." in text
-    assert ("It expects stocks to return 7.0% in an average year, and cash and bond funds to "
+    assert ("It takes the mean yearly return of stocks to be 7.0%, and cash and bond funds to "
             "earn what their bonds yield today (see \"What cash and bond funds earn\").") in text
     assert text.index("## What cash and bond funds earn") < text.index("## How it was worked out")
     # the funds it held or could buy (SGOV isn't offered: the account holds a cash fund)

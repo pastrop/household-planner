@@ -2,28 +2,32 @@
 
 The plan's tables of other limits show each limit's plan in the worst past year.
 ``simulate`` runs every row's holdings through the same 10,000 ten-year paths and
-compares each row with your plan, in dollars of your money, after 1, 3, 5 and 10
-years. It also measures the biggest fall of the group's money along the way.
+compares each row with your plan, in dollars, after 1, 3, 5 and 10 years. It also
+measures the maximum drawdown of the group's money, at year-ends.
 
-- Paths: runs of consecutive years from Damodaran's yearly table since 1928
-  (history.py). After each year a run ends with a chance of 1 in 5, so runs average
-  5 years and periods like 1929-1932 and 2000-2002 stay together. After the last
-  year a run goes on at the first, so every year is equally likely. Every row uses
-  the same paths, so rows differ only by their holdings.
+- Paths: a stationary bootstrap of the years in Damodaran's yearly table since 1928
+  (history.py). After each year a block of consecutive years ends with probability
+  1/5, so blocks are 5 years long on average and periods like 1929-1932 and
+  2000-2002 stay together. After the last year a block goes on at the first, so
+  every year is drawn equally often. Every row uses the same paths, so rows differ
+  only by their holdings.
 - Stocks: every holding that isn't cash or bonds follows the S&P 500. Each column
   multiplies every year's growth by one number, so good and bad years keep their
   pattern and only the level moves:
   - "history" leaves the years as they were;
-  - a rate such as 12% puts the middle 10-year path (the one half the paths beat)
-    at 12% a year;
-  - "4% to 14%" gives each path its own rate, drawn evenly from that range;
-  - "same as the planner" sets the average single year to the planner's stock return.
+  - a rate such as 12% sets the median compound annual growth rate over 10 years
+    to 12%;
+  - "4% to 14%" gives each path its own rate, drawn from a uniform distribution
+    over that range;
+  - "same as the planner" sets the arithmetic mean of single-year returns to the
+    planner's stock return.
 - A single company's stock also swings on its own. Each year it gets one of its
-  past yearly gaps to SPY, with its past lead removed, so that its average year is
-  the S&P 500's.
+  past yearly gaps to SPY, with its past lead removed, so that its mean yearly
+  return is the S&P 500's.
 - Bonds: a mix fitted to AGG's 2004-2025 yearly returns (0.37 of the 10-year
   Treasury, 0.29 of Baa corporate bonds, 0.34 of T-bills), and AGG's own returns
-  where Yahoo has them. They are moved so they average each bond fund's yield today.
+  where Yahoo has them. They are shifted so that each bond fund's mean return is its
+  yield today.
 - Cash: either today's yield every year, or after the first year the T-bill rate of
   each year drawn. Each cash holding earns in proportion to what it pays now.
 - Taxes, as the planner counts them:
@@ -90,12 +94,14 @@ def run_paths(n_years: int, rng: np.random.Generator, paths: int) -> np.ndarray:
 
 
 def _middle(growth: np.ndarray) -> float:
-    """The middle path's yearly rate, from each path's growth over YEARS years."""
+    """The median compound annual growth rate, from each path's growth over YEARS years."""
     return float(np.median(growth) ** (1.0 / YEARS) - 1)
 
 
 def _falls(v: np.ndarray) -> dict[str, float]:
-    """The biggest fall from a year-end high to a later year-end low, in each path."""
+    """The maximum drawdown, from a year-end high to a later year-end low, over the
+    paths: its median and its 90th and 99th percentiles, in dollars and as a share of
+    the high."""
     peak = np.maximum.accumulate(v, axis=1)
     drop = (peak - v).max(axis=1)
     share = ((peak - v) / np.where(peak > 0, peak, 1.0)).max(axis=1)
@@ -107,8 +113,8 @@ def _falls(v: np.ndarray) -> dict[str, float]:
 
 
 def _spread(v: np.ndarray) -> dict[str, float]:
-    """A plan's own money in each path: the middle, a bad (1 in 10 is worse) and a
-    good (1 in 10 is better) result."""
+    """A plan's own money over the paths: the median, and the 10th ("bad") and 90th
+    ("good") percentiles."""
     return {"median": float(np.median(v)), "bad": float(np.percentile(v, 10)),
             "good": float(np.percentile(v, 90))}
 
@@ -120,7 +126,8 @@ def _against(d: np.ndarray) -> dict[str, float]:
 
 
 def _window_falls(stocks: np.ndarray) -> float:
-    """The 1-in-10 biggest fall of the S&P 500 within the actual 10-year periods."""
+    """The 90th percentile of the S&P 500's maximum drawdown within the actual 10-year
+    periods."""
     out = []
     for i in range(len(stocks) - YEARS + 1):
         v = np.concatenate([[1.0], np.cumprod(1 + stocks[i:i + YEARS])])
@@ -131,7 +138,7 @@ def _window_falls(stocks: np.ndarray) -> float:
 
 def column_label(c, stocks_return: float) -> str:
     if c.kind == "planner":
-        return f"Planner's {_pct_text(stocks_return)} (average year)"
+        return f"Planner's {_pct_text(stocks_return)} (arithmetic mean)"
     if c.kind == "history":
         return "History"
     return c.text()
@@ -193,7 +200,7 @@ def simulate(tables: list[dict[str, Any]], assets: list, settings, *, history: H
             continue
         gaps = (np.log1p([own[y] for y in yrs]) - np.log1p([index_years[y] for y in yrs]))
         mult = np.exp(gaps - gaps.mean())
-        mult = mult / mult.mean()                 # its average year: the S&P 500's
+        mult = mult / mult.mean()                 # its mean year: the S&P 500's
         r = np.random.default_rng([seed, zlib.crc32(sym.encode())])
         swings[sym] = r.choice(mult, size=(paths, YEARS))
         single_info.append({"symbol": sym, "first": yrs[0], "last": yrs[-1],
@@ -249,9 +256,11 @@ def simulate(tables: list[dict[str, Any]], assets: list, settings, *, history: H
         col_info.append({"key": key, "kind": c.kind,
                          "label": column_label(c, er.get("stocks", 0.07)),
                          "middle": _middle(grown),
-                         # the yearly growth that 1 path in 10 falls below, and 1 in 10 beats
+                         # the 10th and 90th percentiles of the compound annual growth
+                         # rate, and its mean over the paths
                          "low": float(np.percentile(grown, 10) ** (1.0 / YEARS) - 1),
                          "high": float(np.percentile(grown, 90) ** (1.0 / YEARS) - 1),
+                         "mean": float(np.mean(grown ** (1.0 / YEARS) - 1)),
                          "average": float(stock.mean())})
         for case in CASH_CASES:
             cash = cash_paths[case]
