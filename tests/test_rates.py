@@ -486,7 +486,7 @@ def test_plan_uses_todays_yields(core, market):
     assert res["cash_yield"] == {"symbol": "VUSXX", "yield": pytest.approx(0.0438),
                                  "source": "today's rates"}
     text = plan_report.markdown(res)
-    assert "against the 4.38% VUSXX earns at today's rates." in text
+    assert "while VUSXX pays 4.38% at today's rates." in text
     assert "Ballpark returns: stocks 7.0%; cash and bond funds earn today's market yields" in text
     assert text.index("## What cash and bond funds earn") < text.index("## How it was worked out")
     # the funds it held or could buy (SGOV isn't offered: the account holds a cash fund)

@@ -264,7 +264,7 @@ def test_each_stock_return_tried():
     assert cols["history"]["middle"] == pytest.approx(sim["middle_history"], abs=1e-12)
     assert cols["same as the planner"]["average"] == pytest.approx(.07, abs=.005)
     assert .08 < cols["4% to 14%"]["middle"] < .10
-    assert cols["same as the planner"]["label"] == "The planner's 7%"
+    assert cols["same as the planner"]["label"] == "Planner's 7% (average year)"
     # all in stocks against all in cash: ahead more often as stocks return more
     behind = [vs(sim, 1, column=c)["behind"] for c in ("same as the planner", "7%", "12%",
                                                        "15%")]
@@ -366,14 +366,29 @@ def test_the_report_shows_the_simulation(simulated):
     assert text.index("## If stocks return 5% or 9% a year instead of 7%") < text.index(head)
     sec = text[text.index(head):]
     sec = sec[:sec.index("\n## ", 1)] if "\n## " in sec[1:] else sec
-    assert "made from the real years 1960-2019" in sec
-    assert "| The planner's 7%: the planner's stock return as the average single year" in sec
+    assert "built from the real years 1960-2019" in sec
+    # the two 7% columns, told apart
+    assert "| Column | Yearly growth over a typical 10 years | Average single year |" in sec
+    assert ("- **Planner's 7% (average year):** the planner's stock return, used the way the "
+            "planner uses it: as the average single year. A typical 10 years then grows only "
+            ) in sec
+    assert "- **7%, 12% and 15%:** a typical 10 years grows this much a year." in sec
     assert "### All your accounts at other limits" in sec
     assert "### Brokerage at other limits" in sec
-    assert ("| Limit | In stocks | The planner's 7% | 7% | History | 12% | 15% | 4% to 14% |"
-            in sec)
+    assert ("| Limit | In stocks | Planner's 7% (average year) | 7% | History | 12% | 15% | "
+            "4% to 14% |" in sec)
     assert "| 15% (yours) |" in sec and "your plan" in sec
-    assert "1 in 10 bad / 1 in 10 good" in sec and "the T-bill rate of each year drawn" in sec
+    assert ("**After 10 years: the middle result.** Each cell shows how much more (+) or "
+            "less (-) money you would have with that row's limit than with your plan, with "
+            "stocks growing as in that column.") in sec
+    assert ("The percentage in brackets is how many of the paths end with less money than "
+            "your plan.") in sec
+    assert "**After 10 years: a bad and a good result.**" in sec
+    assert "only 1 path in 10 ends worse" in sec
+    assert "**The biggest drop within 10 years.**" in sec
+    assert 'from the table "Other limits for Brokerage".' in sec
+    assert "the T-bill rate of each past year drawn" in sec
+    assert "share of paths" not in sec
     assert "AGG's own returns" not in sec or "AGG's own returns for" in sec
     assert "stock_returns_to_simulate" in sec
 

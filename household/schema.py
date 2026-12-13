@@ -275,6 +275,9 @@ class Household:
     source: str | None = None
     limit_given: bool = False           # the file (or --limit) set the all-accounts
                                         # loss limit, a number or "none"
+    # the settings the file sets (Settings' field names); not compared, since a
+    # setting written out as its default makes the same household
+    settings_given: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 def near_term_names(s: Settings, accounts: list[Account]) -> list[str]:
@@ -637,7 +640,8 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
     if problems:
         raise InputError(problems)
     return Household(settings=settings, accounts=accounts, keep=keep,
-                     warnings=warnings, source=source, limit_given="limit" in s_kwargs)
+                     warnings=warnings, source=source, limit_given="limit" in s_kwargs,
+                     settings_given=frozenset(s_kwargs))
 
 
 def _holding(rh: dict, where: str, acct: Account, problems: list[str],

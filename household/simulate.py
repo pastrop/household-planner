@@ -124,7 +124,7 @@ def _window_falls(stocks: np.ndarray) -> float:
 
 def column_label(c, stocks_return: float) -> str:
     if c.kind == "planner":
-        return f"The planner's {_pct_text(stocks_return)}"
+        return f"Planner's {_pct_text(stocks_return)} (average year)"
     if c.kind == "history":
         return "History"
     return c.text()
