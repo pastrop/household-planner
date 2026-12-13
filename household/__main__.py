@@ -335,7 +335,7 @@ def _check(args) -> int:
     print(f"Checking {na} account{'s' if na != 1 else ''} with {n} "
           f"holding{'s' if n != 1 else ''}. Price data from Yahoo is kept in household/.cache.")
     print("Working out the losses in past bad years"
-          + ("" if args.no_whatif else " and checking them with daily prices (what-if)")
+          + ("" if args.no_whatif else " and checking them with daily prices")
           + " ...")
     try:
         res = run_check(hh, YahooMarket(refresh=args.refresh), with_whatif=not args.no_whatif)
@@ -442,7 +442,7 @@ def _plan(args) -> int:
         if hh.limit_given:
             print(f"Planning with these loss limits: {_limits_text(hh)}.")
             print("Working out the plan"
-                  + ("" if args.no_whatif else " and checking it with daily prices (what-if)")
+                  + ("" if args.no_whatif else " and checking it with daily prices")
                   + " ...")
         res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif,
                         with_simulation=not args.no_simulation)
@@ -460,26 +460,26 @@ def _plan(args) -> int:
              "with no tax due now."))
     print(f"Yearly tax on dividends and interest: {money(b['yearly_tax'])} now, "
           f"{money(a['yearly_tax'])} after the trades.")
-    print(f"\nAll your money: {pct(b['mix']['stocks']['your_share'])} in stocks now, "
+    print(f"\nAll accounts: {pct(b['mix']['stocks']['your_share'])} in stocks now, "
           f"{pct(a['mix']['stocks']['your_share'])} after the trades."
           + ("" if res["reachable"] else
              " Your limit for all your accounts together can't be met with these rules."))
-    _print_years("Return of all your money in past bad years:", b["years"], a["years"])
+    _print_years("Return of all your accounts together in past bad years:", b["years"],
+                 a["years"])
     for g in (res.get("retirement"), res.get("near")):
         if not g:
             continue
-        its = "its" if len(g["accounts"]) == 1 else "their"
+        these = "this account" if len(g["accounts"]) == 1 else "these accounts"
         gb, ga = g["before"], g["after"]
-        print(f"\n{g['label']}: {pct(gb['mix']['stocks']['your_share'])} of {its} money in "
-              f"stocks now, {pct(ga['mix']['stocks']['your_share'])} after the trades."
+        print(f"\n{g['label']}: {pct(gb['mix']['stocks']['your_share'])} in stocks now, "
+              f"{pct(ga['mix']['stocks']['your_share'])} after the trades."
               + ("" if g["reachable"] else
-                 f" {its.title()} limit can't be met with these rules."))
-        _print_years(f"Return of {its} money in past bad years:", gb["years"], ga["years"])
+                 f" The limit for {these} can't be met with these rules."))
+        _print_years(f"Return of {these} in past bad years:", gb["years"], ga["years"])
     free = res.get("no_limit_accounts") or []
     if free:
         one = len(free) == 1
-        print(f"\n{names_text(free)} {'has' if one else 'have'} no loss limit at all, neither "
-              f"for all your accounts together nor of {'its' if one else 'their'} own, so the "
+        print(f"\n{names_text(free)} {'has' if one else 'have'} no loss limit at all, so the "
               f"plan puts {'it' if one else 'them'} where {'it is' if one else 'they are'} "
               f"expected to grow the most.")
     if res.get("simulation"):

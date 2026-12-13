@@ -170,16 +170,17 @@ def years_notes(st: dict[str, Any], limit: float) -> list[str]:
     return out
 
 
-def daily_text(wi: dict[str, Any], limit: float, lead: bool = True) -> str | None:
-    """'With daily prices (the what-if check), the worst year is 2022, with a return of
-    -1.0%. That is within your 15% limit.'  Without the lead, it starts at 'the worst
-    year'.  None when the check didn't run."""
+def daily_text(wi: dict[str, Any], limit: float, see: str | None = None) -> str | None:
+    """'Based on daily prices in those years (see "Past bad years, with daily prices"
+    below), the worst year is 2022, with a return of -1.0%. That is within your 15%
+    limit.'  ``see``: where the report shows each year (none in the terminal).  None
+    when the check didn't run."""
     lf = ((wi.get("result") or {}).get("loss_floor") or {}) if wi.get("performed") else {}
     if not lf.get("performed") or lf.get("worst_gross_annual_loss") is None:
         return None
-    text = (("With daily prices (the what-if check), the" if lead else "the")
-            + f" worst year is {lf.get('worst_year')}, with a return of "
-              f"{pct(lf['worst_gross_annual_loss'], True)}.")
+    text = (f"Based on daily prices in those years{f' (see {see})' if see else ''}, the "
+            f"worst year is {lf.get('worst_year')}, with a return of "
+            f"{pct(lf['worst_gross_annual_loss'], True)}.")
     if limit < NO_LIMIT:
         text += (f" That is within your {_lim(limit)} limit." if lf.get("organic_pass")
                  else f" That is past your {_lim(limit)} limit.")
@@ -262,16 +263,16 @@ def _simulation(push, risk: dict[str, Any]) -> None:
             f"at random between {day_text(risk.get('sample_start'))} and "
             f"{day_text(risk.get('sample_end'))}")
     if risk.get("includes_2008"):
-        text += ", a stretch that includes the fall of 2008."
+        text += ", a period that includes the fall of 2008."
     else:
         lt = risk.get("limiting_ticker")
-        text += (", a stretch that leaves out 2008"
+        text += (", a period that leaves out 2008"
                  + (f", because the price data of {lt} starts later" if lt else "")
                  + ". So the bad results below are probably too mild.")
     text += (" Each holding's share of your money stays the same every day, and taxes and "
              "trading costs are left out.")
     if risk.get("annualized_return") is not None:
-        text += (f" Over that stretch, your money, as it is invested now, would have grown "
+        text += (f" Over that period, your money, as it is invested now, would have grown "
                  f"{pct(risk['annualized_return'])} a year.")
     subs = risk.get("proxy_substitutions") or []
     if subs:
@@ -411,8 +412,10 @@ def markdown(res: dict[str, Any]) -> str:
                      "everything in them.")
     push(line)
     rets = _and([f"{pct(y['your_money'], True)} in {y['year']}" for y in st["years"]])
+    daily = daily_text(res.get("whatif") or {}, limit,
+                       see="\"Past bad years, with daily prices\" below")
     push(" ".join([f"- **Return of your money in past bad years:** {rets}."]
-                  + years_notes(st, limit)))
+                  + years_notes(st, limit) + ([daily] if daily else [])))
     comp = res["companies"]["rows"]
     if comp:
         c = comp[0]
@@ -432,9 +435,6 @@ def markdown(res: dict[str, Any]) -> str:
                      f"accounts, and they cause {pct(tx['interest_tax_share'], digits=0)} of "
                      f"this tax.")
         push(line)
-    daily = daily_text(res.get("whatif") or {}, limit, lead=False)
-    if daily:
-        push(f"- **Check with daily prices (what-if):** {daily}")
     n = len(res["warnings"])
     push(f"- **Warnings:** the end of this report lists {n} warning{'s' if n != 1 else ''}."
          if n else "- **Warnings:** none.")

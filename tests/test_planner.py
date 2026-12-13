@@ -7,6 +7,7 @@ household README describes: only BND is sold in the taxable account (a $6,000
 loss), tax due now -$870, stocks 80.3% -> 40.2%, 2008 -15.0%, 2022 -13.4%,
 yearly tax $1,571 -> $1,081.
 """
+import copy
 import json
 
 import pytest
@@ -140,9 +141,13 @@ def test_example_report(example, tmp_path):
     assert "| Sell | BND | 2021-08-02 | 625 | $50,000 | -$6,000 |" in text
     assert ("- **Trades:** 6 trades in 3 accounts, which save $870 of tax this year, because "
             "the losses sold are larger than the gains.") in text
-    assert ("In 2008, your money would have returned -32.2% as it is now and -15.0% after the "
-            "trades; in 2020,") in text
+    assert "\n- **All accounts:** " in text
+    assert ("In 2008, all your accounts together would have returned -32.2% as they are now and "
+            "-15.0% after the trades; in 2020,") in text
     assert "→" not in text
+    for old in ("All your money", "their money", "its money", "own money", "what-if check",
+                "leaves you", "stretch", "real years"):
+        assert old not in text, old
     assert "Check VBTLX in 401(k) before you buy it" in text
     # whole sentences: the tax, the accounts' headings, the rows marked "(yours)"
     assert ("- **Sales in taxable accounts:** $0 of gains and $6,000 of losses, so a net loss "
@@ -675,23 +680,23 @@ def test_the_taxable_accounts_have_a_limit_of_their_own(market, soon):
     # the IRA holds more of the stocks; the household gives up a little expected gain
     assert soon["expected_gain"]["after"] < pool["expected_gain"]["after"]
     (agg,) = [t for t in soon["trades"] if (t["account"], t["symbol"]) == ("Brokerage", "AGG")]
-    assert agg["reason"] == ("Keeps Brokerage within its 15% limit. Holding it here costs 1.22% "
-                             "of its value a year in tax on its interest.")
+    assert agg["reason"] == ("Keeps Brokerage within the 15% limit for this account. Holding it "
+                             "here costs 1.22% of its value a year in tax on its interest.")
 
 
 def test_the_report_shows_each_group(soon):
     text = plan_report.markdown(soon)
     assert ("Your loss limits for one calendar year:\n\n"
             "- All your accounts together: 15% of your money.\n"
-            "- Brokerage (your taxable account): 15% of its own money, the same as for all "
-            "your accounts together.\n") in text
-    assert ("- **Brokerage:** 0.0% in stocks now, 49.2% after the trades. In 2008, its money "
-            "would have returned +2.8% as it is now and -15.0% after the trades; in 2020, "
-            "+0.8% and +11.7%; and in 2022, +0.9% and -13.1%. Each of these years stays within "
-            "its 15% limit.") in text
-    assert ("Each group's return in past bad years, as a percentage of the group's own "
-            "money, before and after the trades. The loss limits: 15% for Brokerage; 15% for "
-            "all your money together.") in text
+            "- Brokerage (your taxable account): 15% of the value of this account, the same as "
+            "for all your accounts together.\n") in text
+    assert ("- **Brokerage:** 0.0% in stocks now, 49.2% after the trades. In 2008, this "
+            "account would have returned +2.8% as it is now and -15.0% after the trades; in "
+            "2020, +0.8% and +11.7%; and in 2022, +0.9% and -13.1%. Each of these years stays "
+            "within the 15% limit for this account.") in text
+    assert ("Each group's return in past bad years, as a percentage of the group's value, "
+            "before and after the trades. The loss limits: 15% for Brokerage; 15% for all your "
+            "accounts together.") in text
     # losses by group: Brokerage, then the IRA
     assert "| 2022 | +0.9% | -13.1% | +0.9% | -15.7% |" in text
     # other loss limits: Brokerage's limit follows each row's
@@ -700,8 +705,13 @@ def test_the_report_shows_each_group(soon):
             "limit for all your accounts together.") in text
     # other limits for Brokerage, the household at 15%
     # no row sells or owes tax: those columns are left out
-    assert ("| Limit for Brokerage | Its money in stocks | Its worst past year | Its loss in "
-            "that year | Expected gain a year, all your money |\n") in text
+    assert ("| Limit for Brokerage | In stocks | Worst past year | Loss in that year | "
+            "Expected gain a year, all accounts |\n") in text
+    assert ("The columns \"In stocks\", \"Worst past year\" and \"Loss in that year\" are for "
+            "Brokerage alone. \"Expected gain a year, all accounts\" is what all your accounts "
+            "together are expected to earn in a year with that row's plan, after the yearly tax "
+            "on dividends and interest, if stocks return 7% a year and cash and bond funds earn "
+            "what they paid out over the past year, as in the summary.") in text
     assert "| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 |\n" in text
     assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 |\n" in text
     assert ('The row marked "(yours)" is the plan in this report; the other rows are not '
@@ -724,7 +734,7 @@ def test_a_limit_of_their_own_none_or_lower(market):
     assert [(r["limit"], r["yours"]) for r in none["near_table"]] == [
         (.01, False), (.02, False), (.03, False), (.04, False), (.05, False), (.15, False),
         (None, True)]
-    assert ("- Brokerage (your taxable account): no limit of its own.\n"
+    assert ("- Brokerage (your taxable account): no limit for this account alone.\n"
             in plan_report.markdown(none))
     low = plan(soon_and_later({"near_term_limit": .05}), market)
     assert (low["near"]["limit"], low["near"]["set"]) == (.05, True)
@@ -736,7 +746,7 @@ def test_a_limit_of_their_own_none_or_lower(market):
     assert shares == sorted(shares) and shares[-1] == pytest.approx(1.0)
     # your own limit for them stays put in the other loss limits table
     assert all(r["near"]["worst"] >= -.05 - 1e-6 for r in low["limit_table"])
-    assert "Brokerage keeps its own limit of 5% in every row." in plan_report.markdown(low)
+    assert "The limit for Brokerage stays at 5% in every row." in plan_report.markdown(low)
 
 
 def test_which_accounts_and_limit(market):
@@ -784,11 +794,12 @@ def test_a_sale_the_limit_of_their_own_needs(market):
     res = plan(hh, market)
     (t,) = [t for t in res["trades"] if t["symbol"] == "VOO"]
     assert t["action"] == "sell" and t["reason"].startswith(
-        "VOO fell 37% in 2008. Selling it keeps Brokerage within its 15% limit.")
+        "VOO fell 37% in 2008. Selling it keeps Brokerage within the 15% limit for this "
+        "account.")
     v = next(v for v in res["sale_values"] if v["symbol"] == "VOO")
     assert v["worth"] is None and v["needed_for"] == "the limit for Brokerage"
-    assert ("| Not worked out: the sale is needed to keep Brokerage within its 15% limit. |"
-            in plan_report.markdown(res))
+    assert ("| Not worked out: the sale is needed to keep Brokerage within the 15% limit for "
+            "this account. |" in plan_report.markdown(res))
 
 
 def test_a_sale_that_spares_selling_another_holding(market):
@@ -933,7 +944,8 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert "<- the household's limit" in out
     assert ("Planning with these loss limits: 15% for all your accounts together and 15% for "
             "Brokerage.") in out
-    assert "Return of its money in past bad years:" in out
+    assert "Return of this account in past bad years:" in out
+    assert "All accounts: " in out and "their money" not in out and "its money" not in out
     assert f"  2008  {'+2.8%':>19}{'-15.0%':>19}" in out
     assert (saved()["limit"], saved()["set"]) == (.15, False)
 
@@ -1008,10 +1020,45 @@ def test_each_group_has_its_own_limit_and_the_household_none(separate):
     assert [x["limit"] for x in res["near_table"]] == [.01, .02, .03, .04, .05, None]
     assert not any(x["household"] for x in res["near_table"])
     (agg,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "AGG")]
-    assert agg["reason"] == "Keeps IRA within its 15% limit."
+    assert agg["reason"] == "Keeps IRA within the 15% limit for this account."
     (spym,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "SPYM")]
     assert spym["reason"] == ("Puts more of the money in stocks, as far as the 15% limit for "
                               "IRA allows. Dividends aren't taxed in this account.")
+
+
+def test_the_report_shows_the_check_with_daily_prices(separate):
+    def daily(worst, year, within, years):
+        return {"performed": True, "worst": worst, "worst_year": year, "within": within,
+                "years": [{"year": y, "return": r, "judged": j} for y, r, j in years]}
+    res = copy.deepcopy(separate)
+    res["after"]["daily"] = daily(-.155, 2008, None, [(2008, -.155, True), (2020, .12, True),
+                                                      (2022, -.12, True)])
+    res["retirement"]["after"]["daily"] = daily(-.149, 2008, True, [
+        (2008, -.149, True), (2020, .13, True), (2022, -.13, True)])
+    res["near"]["after"]["daily"] = daily(-.021, 2022, False, [
+        (2008, -.01, True), (2020, .02, True), (2022, -.021, False)])
+    text = plan_report.markdown(res)
+    see = ('Based on daily prices in those years (see "Losses in past bad years, before and '
+           'after" below), the worst year is')
+    assert (f"There is no limit for all your accounts together. {see} 2008, with a return of "
+            f"-15.5%.\n") in text
+    assert f"{see} 2008, with a return of -14.9%, which is within the limit.\n" in text
+    assert f"{see} 2022, with a return of -2.1%, which is **past the limit**.\n" in text
+    assert "## Losses in past bad years, before and after\n" in text
+    assert "what-if" not in text
+    # the table "see below" points to: after the calendar-year returns, before the groups
+    table = ("| Year | All accounts | IRA | Brokerage |\n|---|---:|---:|---:|\n"
+             "| 2008 | -15.5% | -14.9% | -1.0% |\n| 2020 | +12.0% | +13.0% | +2.0% |\n"
+             "| 2022 | -12.0% | -13.0% | — |\n")
+    assert table in text
+    assert ("A dash means that daily prices cover less than 90% of the money in that year."
+            in text)
+    assert (text.index("## Losses in past bad years, before and after")
+            < text.index("**With daily prices.** The returns above use each holding's return "
+                         "over the whole calendar year.")
+            < text.index("## Losses by group of accounts"))
+    # without the check (--no-whatif), no table
+    assert "**With daily prices.**" not in plan_report.markdown(separate)
 
 
 def test_one_groups_limit_doesnt_move_the_other(market, separate):
@@ -1033,12 +1080,12 @@ def test_one_groups_limit_doesnt_move_the_other(market, separate):
 def test_the_report_without_a_household_limit(separate):
     text = plan_report.markdown(separate)
     assert ("Your loss limits for one calendar year:\n\n"
-            "- IRA (your retirement account): 15% of its own money.\n"
-            "- Brokerage (your taxable account): 2% of its own money.\n"
+            "- IRA (your retirement account): 15% of the value of this account.\n"
+            "- Brokerage (your taxable account): 2% of the value of this account.\n"
             "- All your accounts together: no limit.\n") in text
     assert ". There is no limit for all your accounts together." in text
-    assert ("- **IRA:** 0.0% in stocks now, 50.7% after the trades. In 2008, its money would "
-            "have returned +2.8% as it is now and -15.0% after the trades;") in text
+    assert ("- **IRA:** 0.0% in stocks now, 50.7% after the trades. In 2008, this account "
+            "would have returned +2.8% as it is now and -15.0% after the trades;") in text
     assert ("| Year | Before the trades | After the trades |\n|---|---:|---:|\n"
             in text)                                         # no verdict column
     assert "| Year | IRA: before | after | Brokerage: before | after |" in text
@@ -1046,12 +1093,12 @@ def test_the_report_without_a_household_limit(separate):
     assert "## Other limits for IRA" in text and "## Other limits for Brokerage" in text
     assert "| 15% (yours) | 50.7% | -15.0% (2008) |" in text
     assert ('or change "max_loss_in_one_year_retirement_accounts" in the settings of your '
-            'household file ("none" means no limit of its own).') in text
+            'household file ("none" means no limit for this account alone).') in text
     assert (': see the tables "Other limits for IRA" and "Other limits for Brokerage".'
             in text)
-    assert ("Your loss limits decide how much moves. With 50.7% of its money in stocks, IRA "
-            "would have lost 15.0% in 2008; its limit is 15%. With 12.3% of its money in "
-            "stocks, Brokerage would have lost 1.9% in 2022; its limit is 2%.") in text
+    assert ("Your loss limits decide how much moves. With 50.7% in stocks, IRA would have lost "
+            "15.0% in 2008; the limit for this account is 15%. With 12.3% in stocks, Brokerage "
+            "would have lost 1.9% in 2022; the limit for this account is 2%.") in text
     assert ("In each past bad year, the loss stays within your limits: 15% for IRA and 2% for "
             "Brokerage.") in text
 
@@ -1073,7 +1120,7 @@ def test_an_account_with_no_limit_at_all(market):
     assert (r["limit"], r["limit_used"], r["set"]) == (None, None, False)
     assert [(x["limit"], x["yours"]) for x in none["retirement_table"]][-2:] == [
         (.30, False), (None, True)]
-    assert "- IRA (your retirement account): no limit of its own.\n" in \
+    assert "- IRA (your retirement account): no limit for this account alone.\n" in \
         plan_report.markdown(none)
 
 
@@ -1093,13 +1140,13 @@ def test_a_retirement_limit_beside_the_household_limit(market, soon):
     # it keeps its 12% in every row of the other loss limits
     assert all(x["retirement"]["worst"] >= -.12 - 1e-6 for x in res["limit_table"])
     text = plan_report.markdown(res)
-    assert "IRA keeps its own limit of 12% in every row." in text
+    assert "The limit for IRA stays at 12% in every row." in text
     assert ("| Limit for all your accounts | Your money in stocks | Your worst past year | "
             "Your loss in that year | Worst past year for IRA | Worst past year for Brokerage "
             "|") in text
     assert ("Each row is the plan worked out again with a different limit for IRA; "
             "everything else stays the same, including the 15% limit for all your accounts "
-            "together. A lower limit keeps more of its money in bonds and cash.") in text
+            "together. A lower limit keeps more of this account in bonds and cash.") in text
     # a looser limit for the IRA than the household's still counts on its own money
     assert plan(soon_and_later({"retirement_limit": .5}), market)["retirement"]["limit"] == .5
 
