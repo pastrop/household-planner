@@ -178,7 +178,8 @@ def _values(positions: list[Position], px: pd.DataFrame, s, today, warnings) -> 
             p.price, p.price_source = price, src
             p.price_date = when.isoformat() if when else None
             if when and (today - when).days > STALE_PRICE_DAYS:
-                warnings.append(f"{h.symbol}: the latest Yahoo price is from {when}")
+                warnings.append(f"{h.symbol}: the latest price on Yahoo is from {when}, so "
+                                f"its value may be out of date.")
             p.value = (h.shares or 0.0) * price
         p.factor = 1.0 - s.withdrawal_tax if p.account.type == "traditional" else 1.0
         p.your_value = p.value * p.factor
@@ -227,8 +228,8 @@ def _history(positions, market, px, chains, warnings) -> None:
         if cands and cands[0].source == "your file":
             p.stand_in = cands[0]
             if _blend_return(px, p.stand_in.tickers, first) is None:
-                warnings.append(f"{p.symbol}: the similar_public_fund you gave, "
-                                f"{p.holding.proxy}, has no {first} data")
+                warnings.append(f"{p.symbol}: the similar public fund you named for it, "
+                                f"{p.holding.proxy}, has no price data for {first} either.")
         else:
             for c in cands:
                 if all(year_return(px[t] if t in px.columns else None, first) is not None
@@ -239,9 +240,12 @@ def _history(positions, market, px, chains, warnings) -> None:
         if p.stand_in is None and not p.own_covers and p.rec.meta_symbol:
             start = own.dropna().index[0].date() if own is not None and own.notna().any() else None
             warnings.append(
-                f"{p.symbol}: no {first} data and no stand-in found; it is left out of the "
-                f"{first} loss" + (f", and what-if's simulation can only start when its data "
-                                   f"starts ({start}), so it leaves out {first}" if start else ""))
+                f"{p.symbol} has no price data for {first}, and no fund was found to stand in "
+                f"for it, so it is left out of the {first} loss."
+                + (f" The what-if simulation can only start when its price data starts "
+                   f"({start}), so the simulation leaves out {first}." if start else "")
+                + " To fix this, name a similar public fund for it as \"similar_public_fund\" "
+                  "in your household file.")
         for y in STRESS_YEARS:
             r, src = None, ""
             if p.stand_in is None or not p.stand_in.always:
@@ -273,7 +277,10 @@ def _position_row(p: Position) -> dict[str, Any]:
     label = (f"no public ticker, described by {r.meta_symbol}"
              if r.meta_symbol and r.meta_symbol != p.symbol else r.label)
     return {"account": p.account.name, "type": p.account.type, "symbol": p.symbol,
-            "name": r.name, "kind": r.kind, "kind_label": label,
+            "name": r.name, "kind": r.kind, "kind_label": label, "sector": r.sector,
+            "category": r.category,
+            "described_by": (r.meta_symbol if r.meta_symbol and r.meta_symbol != p.symbol
+                             else None),
             "class": C.describe_class(r), "split": r.split,
             "shares": p.holding.shares, "price": p.price, "price_date": p.price_date,
             "price_source": p.price_source, "value": p.value, "factor": p.factor,
@@ -314,7 +321,8 @@ def _companies(positions, market, total_broker, total_your, s) -> dict[str, Any]
     for p in positions:
         r = p.rec
         if r.kind == "mix_fund":
-            notes.append(f"{p.symbol} holds other funds; the companies inside it are not counted")
+            notes.append(f"{p.symbol} holds other funds, so the companies inside it aren't "
+                         f"counted.")
             continue
         if r.kind not in ("etf", "mutual_fund") or r.stock_share <= 0:
             continue
@@ -325,7 +333,8 @@ def _companies(positions, market, total_broker, total_your, s) -> dict[str, Any]
         for t, n in fund_names.items():
             names.setdefault(C.company_key(t), n)
         if not th:
-            notes.append(f"{p.symbol}: Yahoo lists no top holdings; its companies are not counted")
+            notes.append(f"Yahoo lists no holdings for {p.symbol}, so the companies inside it "
+                         f"aren't counted.")
             continue
         for k, w in th.items():
             via[k].append({"fund": p.symbol, "account": p.account.name, "weight": w,
@@ -493,37 +502,45 @@ def _warnings(hh, positions, result, today) -> list[str]:
     s = hh.settings
     for c in result["companies"]["rows"]:
         if c["over_warning"]:
-            out.append(f"{c['company']} is {c['share']:.1%} of your money counting funds "
-                       f"(warning level {s.company_warning:.0%})")
+            out.append(f"{c['company']} is {c['share']:.1%} of your money, counting its shares "
+                       f"inside your funds. That is more than the "
+                       f"{round(s.company_warning * 100, 4):g}% at which this report warns you "
+                       f"(your setting \"warn_if_one_company_is_over\").")
     for y in result["stress"]["years"]:
         if not y["judged"]:
-            out.append(f"{y['year']}: data covers only {y['coverage']:.0%} of your money; "
-                       f"the year is not judged")
+            out.append(f"Price data covers only {y['coverage']:.0%} of your money in "
+                       f"{y['year']}, so that year's return is worked out from that part alone, "
+                       f"and the year isn't checked against a loss limit.")
     for p in positions:
         if p.account.taxable and not p.holding.lots and p.rec.kind not in ("money_market", "cash"):
-            out.append(f"{p.account.name} {p.symbol}: no purchases listed, so gains and "
-                       f"short-term status are unknown")
+            out.append(f"{p.account.name} {p.symbol}: your household file lists no purchases "
+                       f"for it, so its gain or loss is unknown, and so is whether a sale would "
+                       f"be taxed as short-term.")
         lt = T.rates(s)["long_term"]
         for l in p.lots:
             if l["long_term"]:
                 continue
-            head = (f"{p.account.name} {p.symbol}: the {l['date']} purchase ({l['shares']:g} "
-                    f"shares) is short-term until {l['long_term_from']}")
+            head = (f"{p.account.name} {p.symbol}: the {l['shares']:g} "
+                    f"share{'' if l['shares'] == 1 else 's'} bought on {l['date']} become"
+                    f"{'s' if l['shares'] == 1 else ''} long-term on {l['long_term_from']}.")
             if l["gain"] >= 0:
-                out.append(f"{head}: its ${l['gain']:,.0f} gain is taxed at {l['rate']:.0%} if "
-                           f"sold before then, {lt:.0%} after")
+                out.append(f"{head} If you sell before then, the ${l['gain']:,.0f} gain is "
+                           f"taxed at {l['rate']:.0%}; after that, at {lt:.0%}.")
             else:
-                out.append(f"{head}: its ${-l['gain']:,.0f} loss counts as short-term if "
-                           f"sold before then")
+                out.append(f"{head} If you sell before then, the ${-l['gain']:,.0f} loss "
+                           f"counts as a short-term loss.")
     out += _wash_sale_warnings(hh, positions, today)
-    if result["stand_ins"]:
-        out.append("Stand-ins for years without price data: " + "; ".join(
-            f"{st['symbol']} -> {st['stand_in']} ({', '.join(map(str, st['years'])) or 'no year'})"
-            for st in result["stand_ins"]))
+    used = [st["symbol"] for st in result["stand_ins"] if st["always"] or st["years"]]
+    if used:
+        names = used[0] if len(used) == 1 else ", ".join(used[:-1]) + " and " + used[-1]
+        out.append(f"Other funds stand in for {names} in some or all of the past bad years "
+                   f"(see \"Stand-ins\" under \"Assumptions\").")
     for st in result["stand_ins"]:
         if st["source"] == "sector fund":
-            out.append(f"{st['symbol']}: no {STRESS_YEARS[0]} price data; {st['stand_in']} "
-                       f"stands in, and a sector fund fell less than a single stock")
+            out.append(f"{st['symbol']} has no price data for {STRESS_YEARS[0]}, so "
+                       f"{st['stand_in']}, a sector fund, stands in for it. A sector fund falls "
+                       f"less than a single stock, so the loss shown for {STRESS_YEARS[0]} is "
+                       f"probably too small.")
     return out
 
 
@@ -542,9 +559,10 @@ def _wash_sale_warnings(hh, positions, today) -> list[str]:
                 buys[C.company_key(b["symbol"])].append((a, f"bought in {a.name} on {b['date']}"))
         for c in a.contributions:
             buys[C.company_key(c["symbol"])].append(
-                (a, f"{a.name} buys it with each contribution (${c['amount']:,.0f} a {c['every']})"))
+                (a, f"bought with each contribution to {a.name} (${c['amount']:,.0f} a "
+                    f"{c['every']})"))
         for t in a.reinvest_dividends:
-            buys[C.company_key(t)].append((a, f"{a.name} reinvests its dividends"))
+            buys[C.company_key(t)].append((a, f"bought when {a.name} reinvests its dividends"))
     out = []
     for p in positions:
         losers = [l for l in p.lots if l["gain"] < 0]
@@ -553,10 +571,11 @@ def _wash_sale_warnings(hh, positions, today) -> list[str]:
             continue
         loss = -sum(l["gain"] for l in losers)
         tax_free = any(a.type in TAX_FREE_TYPES for a, _ in hits)
-        out.append(f"{p.account.name} {p.symbol}: purchases ${loss:,.0f} below cost. Selling them "
-                   f"within 30 days of a purchase of {p.symbol} cancels the loss for tax "
-                   f"({'; '.join(t for _, t in hits)})"
-                   + (". When the purchase is in an IRA or 401(k), the loss is lost for good"
+        out.append(f"{p.account.name} {p.symbol}: some of its purchases are worth "
+                   f"${loss:,.0f} less than they cost. If you sell them within 30 days of a "
+                   f"purchase of {p.symbol}, you can't deduct that loss (a wash sale). "
+                   f"Purchases of {p.symbol} that count: {'; '.join(t for _, t in hits)}."
+                   + (" When the purchase is in an IRA or 401(k), the loss is lost for good."
                       if tax_free else ""))
     return out
 
@@ -576,15 +595,16 @@ def whatif_inputs(positions: list[Position]) -> dict[str, Any]:
         r = p.rec
         if r.kind == "cash":
             real = C.MONEY_MARKET_STAND_IN
-            notes.append(f"uninvested cash is shown as {real}")
+            notes.append(f"Cash that isn't invested counts as {real}, a fund of Treasury bills.")
         elif r.meta_symbol and r.meta_symbol != p.symbol:
             real = r.meta_symbol
-            notes.append(f"{p.symbol} has no public ticker; shown as {real}, a similar "
-                         f"public fund")
+            notes.append(f"{p.symbol} has no public ticker, so it counts as {real}, the "
+                         f"similar public fund you named.")
         elif r.meta_symbol:
             real = p.symbol
         else:
-            notes.append(f"{p.symbol} is left out of what-if's checks: not recognised")
+            notes.append(f"{p.symbol} is left out of the what-if checks, because this tool "
+                         f"doesn't recognise it.")
             continue
         alloc[real] += w
         qtypes[real] = r.quote_type or ("ETF" if r.kind == "cash" else "UNKNOWN")

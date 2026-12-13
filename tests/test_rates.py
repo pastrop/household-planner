@@ -420,8 +420,8 @@ def test_check_report_shows_what_cash_and_bond_funds_earn(market):
     assert res["treasury"]["used"] and res["treasury"]["as_of"] == "2026-12-09"
     assert [r["symbol"] for r in res["fund_yields"]] == ["AGG", "VUSXX"]
     md = render.markdown(res)
-    assert "cash and bond funds earn today's market yields (see What cash and bond funds " \
-           "earn). Inflation" in md
+    assert ("while cash and bond funds earn what their bonds yield today (see \"What cash and "
+            "bond funds earn\"). Inflation is taken as") in md
     assert "## What cash and bond funds earn" in md
     assert ("The Treasury yields are the US Treasury's for 9 December 2026. On 8 December "
             "2026, corporate bonds yielded 0.67% to 1.14% more than Treasuries that mature at "
@@ -451,7 +451,8 @@ def test_check_report_without_rates_is_unchanged_or_says_why():
                           chains=th.CHAINS)
     md = render.markdown(res)
     assert "What cash and bond funds earn" not in md
-    assert "bonds and cash earn their yield: what they paid over the past year" in md
+    assert ("while cash and bond funds earn what they paid out over the past year. Inflation "
+            "is taken as") in md
 
     no_spread = R.Rates(as_of=RATES.as_of, nominal=RATES.nominal, real=RATES.real)
     res = check.run_check(_household(), StaticMarket(META, th.make_prices(tp.FIRST),

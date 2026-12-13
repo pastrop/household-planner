@@ -12,6 +12,7 @@ import os
 import pandas as pd
 import pytest
 
+from household import __main__ as cli
 from household import check, classify, importer, render, schema, tax
 from household.market import StaticMarket
 
@@ -228,6 +229,94 @@ def test_example_report_renders(example):
     json.dumps(example, default=str)
 
 
+def test_check_report_is_in_whole_sentences(example):
+    md = render.markdown(example)
+    assert ("Your loss limit for one calendar year, for all your accounts together: 15% of your "
+            "money.") in md
+    assert ("- **Your money: $869,500.** Your brokers show $1,000,000. Traditional accounts "
+            "count at 71% of their value, because 29% of what you withdraw from them goes to "
+            "tax.") in md
+    assert ("- **Return of your money in past bad years:** -32.2% in 2008, +29.8% in 2020 and "
+            "-20.4% in 2022. In 2008 and 2022, the loss is larger than your 15% limit.") in md
+    assert "### 401(k), a traditional account: tax is due when you withdraw" in md
+    assert "| AAPL | US company's stock (Technology) | 400 |" in md
+    assert "| VBTLX | Mutual fund of bonds (Intermediate Core Bond) |" in md
+    assert ("| Year | Return of your money | Return at the brokers | Your money with price data "
+            "| Within your 15% limit? |\n|---|---:|---:|---:|---|\n"
+            "| 2008 | -32.2% | -31.6% | 100% | **no** |") in md
+    assert ("- **AAPL:** $100,000 in shares you hold directly, $11,550 through VOO in Brokerage "
+            "(7.7% of the fund),") in md
+    assert "These checks didn't run, because you turned them off with --no-whatif." in md
+    assert ("  - **VUSXX**, in every year: A money-market fund's price stays at $1, so its price "
+            "history shows no return; SHV, a fund of Treasury bills, stands in for it.") in md
+    assert "  - **VOO**, in 2008: SPY is a near-copy of it in the fund list." in md
+    assert ("- AAPL is 16.5% of your money, counting its shares inside your funds. That is more "
+            "than the 10% at which this report warns you") in md
+    for old in ("judged", "→", "->", "ballpark", "Broker's numbers", "What-if's", "mixed:"):
+        assert old not in md, old
+
+
+WHATIF = {"performed": True,
+          "alloc": {"VOO": .5, "AAPL": .2, "BND": .2, "VUSXX": .1},
+          "model_alloc": {"VOO": .5, "AAPL": .2, "BND": .2, "SHV": .1},
+          "notes": ["Cash that isn't invested counts as SHV, a fund of Treasury bills."],
+          "result": {
+              "loss_floor": {
+                  "performed": True, "worst_gross_annual_loss": -.326, "worst_year": 2008,
+                  "organic_pass": False,
+                  "per_year": [{"year": 2008, "ok": True, "gross_annual_return": -.326,
+                                "gross_max_drawdown": -.41, "coverage_weight": 1.0,
+                                "breaches_cap": True},
+                               {"year": 2022, "ok": False, "gross_annual_return": -.206,
+                                "gross_max_drawdown": -.22, "coverage_weight": .85,
+                                "breaches_cap": True}],
+                  "proxy_substitutions": [{"original": "VUSXX", "proxy": "SHV"}]},
+              "risk_profile": {
+                  "performed": True, "sample_start": "2019-02-01", "sample_end": "2026-12-04",
+                  "includes_2008": False, "limiting_ticker": "DBMF", "annualized_return": .11,
+                  "coverage_weight": 1.0, "n_sims": 20_000, "block_days": 126,
+                  "horizons": [{"horizon_years": 1, "median": .15, "prob_end_down": .14,
+                                "bad_5th": -.15, "severe_1st": -.29}]},
+              "correlation": {
+                  "performed": True, "sample_start": "2021-12-06", "sample_end": "2026-12-04",
+                  "report_threshold": .5, "high_threshold": .85,
+                  "pairs": [{"a": "VOO", "b": "AAPL", "rho": .9, "high": True},
+                            {"a": "BND", "b": "VOO", "rho": -.52, "high": False}]}}}
+
+
+def test_check_report_explains_the_whatif_checks(example):
+    md = render.markdown({**example, "whatif": WHATIF})
+    assert ("- **Check with daily prices (what-if):** the worst year is 2008, with a return of "
+            "-32.6%. That is past your 15% limit.") in md
+    assert "| 2008 | -32.6% | -41.0% | 100% | **no** |" in md
+    assert "| 2022 | -20.6% | -22.0% | 85% | — |" in md            # too little data to judge
+    assert "Funds that stand in for holdings in this check: SHV for VUSXX." in md
+    assert ("picked at random between 1 February 2019 and 4 December 2026, a stretch that leaves "
+            "out 2008, because the price data of DBMF starts later. So the bad results below are "
+            "probably too mild.") in md
+    assert "| 1 year | +15.0% | 14% | -15.0% | -29.0% |" in md
+    assert "| VOO and AAPL | +0.90 | nearly the same |" in md
+    assert "| BND and VOO | -0.52 |  |" in md
+    for old in ("Loss-Floor", "Monte-Carlo", "ρ", "DELIVERED", "proxy", "cap"):
+        assert old not in md, old
+
+
+def test_cli_check_prints_whole_sentences(tmp_path, market, monkeypatch, capsys):
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: CHAINS)
+    assert cli.main(["check", EXAMPLE, "--out", str(tmp_path), "--no-whatif"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Checking 3 accounts with 8 holdings. Price data from Yahoo is kept "
+                          "in household/.cache.\nWorking out the losses in past bad years ...\n")
+    assert "\nYour money: $869,500. Your brokers show $1,000,000.\n" in out
+    assert ("Return of your money in past bad years:\n  2008   -32.2%\n  2020   +29.8%\n"
+            "  2022   -20.4%\nIn 2008 and 2022, the loss is larger than your 15% limit.\n") in out
+    assert ("Largest company: AAPL, 16.5% of your money, counting its shares inside your "
+            "funds.\n") in out
+    assert "Yearly tax on dividends and interest in your taxable accounts: $1,571.\n" in out
+    assert "\nThe report is in:\n" in out
+
+
 # --------------------------------------------------------------------------
 # recognising each kind of holding
 # --------------------------------------------------------------------------
@@ -337,7 +426,7 @@ def test_stand_in_for_every_young_holding(market):
     assert blend["SPY"] == pytest.approx(.9 * .6) and blend["AGG"] == pytest.approx(.09)
     years = {y["year"]: y for y in res["stress"]["years"]}
     assert all(y["coverage"] == pytest.approx(1.0) for y in years.values())
-    assert any("sector fund fell less than a single stock" in w for w in res["warnings"])
+    assert any("A sector fund falls less than a single stock" in w for w in res["warnings"])
     # META keeps its own 2022 return; only 2008 uses the sector fund
     h = {r["symbol"]: r for r in res["stress"]["holdings"]}
     assert h["META"]["2022"]["return"] == pytest.approx(-.6422)
@@ -497,7 +586,7 @@ def test_comments_ignored_unknown_keys_warned():
     hh = schema.parse({"_comment": "x", "accounts": [{"name": "A", "type": "roth", "_note": 1,
                        "holdings": [{"symbol": "qqq", "share": 3, "value": 100}]}]}, today=TODAY)
     assert hh.accounts[0].holdings[0].symbol == "QQQ"
-    assert any("unknown key 'share'" in w for w in hh.warnings)
+    assert any("\"share\" isn't a key this tool knows" in w for w in hh.warnings)
 
 
 def test_missing_price_is_reported(market):
@@ -521,10 +610,10 @@ def test_wash_sale_and_short_term_warnings(market):
          "recent_buys": [{"symbol": "BND", "date": "2026-11-20", "shares": 10}]},
     ]}, today=TODAY)
     res = check.run_check(hh, market, today=TODAY, with_whatif=False, chains=CHAINS)
-    wash = [w for w in res["warnings"] if "cancels the loss" in w]
+    wash = [w for w in res["warnings"] if "you can't deduct that loss (a wash sale)" in w]
     assert len(wash) == 1 and "Brokerage BND" in wash[0] and "$6,000" in wash[0]
     assert "lost for good" in wash[0]
-    short = [w for w in res["warnings"] if "short-term until" in w]
+    short = [w for w in res["warnings"] if "long-term on" in w]
     assert len(short) == 1 and "MSFT" in short[0] and "2027-06-02" in short[0]
 
 
@@ -536,7 +625,7 @@ def test_no_wash_warning_for_gains_or_old_buys(market):
          "recent_buys": [{"symbol": "BND", "date": "2026-10-01", "shares": 1}]},
     ]}, today=TODAY)
     res = check.run_check(hh, market, today=TODAY, with_whatif=False, chains=CHAINS)
-    assert not [w for w in res["warnings"] if "cancels the loss" in w]
+    assert not [w for w in res["warnings"] if "wash sale" in w]
 
 
 def test_company_estimate_when_outside_top_ten(market):
@@ -749,8 +838,9 @@ def test_how_often_a_contribution_comes(how_often, every, warned):
                                                         "how_often": how_often}]}]},
                       today=TODAY)
     assert hh.accounts[0].contributions[0]["every"] == every
-    assert hh.warnings == ([f"account 'W': contribution how_often '{how_often.lower()}' "
-                            f"read as monthly"] if warned else [])
+    assert hh.warnings == ([f"account 'W': the contribution's \"how_often\" is "
+                            f"\"{how_often.lower()}\", which this tool doesn't recognise, so "
+                            f"it is read as monthly."] if warned else [])
 
 
 def test_import_writes_the_long_names_into_an_older_file(tmp_path):

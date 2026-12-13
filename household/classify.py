@@ -83,6 +83,15 @@ SECTOR_FUND = {"Technology": "XLK", "Financial Services": "XLF", "Healthcare": "
 CLASS_STAND_IN = {"em_equity": "EEM", "us_treasury_short": "SHY", "us_treasury_intermediate": "IEF",
                   "us_treasury_long": "TLT", "tips": "TIP", "tips_short": "TIP",
                   "ig_credit": "LQD", "hy_credit": "HYG", "muni": "VWITX", "gold": "GLD"}
+CLASS_TEXT = {"em_equity": "emerging-market stocks",
+              "us_treasury_short": "short-term Treasury bonds",
+              "us_treasury_intermediate": "intermediate-term Treasury bonds",
+              "us_treasury_long": "long-term Treasury bonds",
+              "tips": "inflation-protected Treasury bonds",
+              "tips_short": "short-term inflation-protected Treasury bonds",
+              "ig_credit": "investment-grade corporate bonds",
+              "hy_credit": "high-yield corporate bonds",
+              "muni": "municipal bonds", "gold": "gold"}
 GROUP_STAND_IN = {"us_stocks": "SPY", "intl_stocks": "EFA", "bonds": "AGG", "cash": "SHV",
                   "real_estate": "VNQ", "commodities": "DBC"}
 MONEY_MARKET_STAND_IN = QUOTETYPE_PROXY.get("MONEYMARKET", "SHV")
@@ -140,11 +149,11 @@ class Recognition:
     def income_label(self) -> str:
         names = {"qualified": "qualified dividends", "ordinary": "interest or ordinary dividends",
                  "treasury": "Treasury interest (no state tax)",
-                 "muni": "muni interest (state tax only)"}
+                 "muni": "municipal bond interest (state tax only)"}
         parts = [k for k, v in sorted(self.income.items(), key=lambda kv: -kv[1]) if v > 0.005]
         if len(parts) == 1:
             return names[parts[0]]
-        return "mixed: " + ", ".join(f"{self.income[k]:.0%} {names[k]}" for k in parts)
+        return ", ".join(f"{self.income[k]:.0%} {names[k]}" for k in parts)
 
 
 def _split_for_class(asset_class: str) -> dict[str, float]:
@@ -166,7 +175,7 @@ def _mix_split(category: str | None, asset_classes: dict | None,
     cash = float(ac.get("cashPosition") or 0)
     other = float(ac.get("otherPosition") or 0)
     total = stock + bond + cash + other
-    basis = "Yahoo's stock/bond/cash percentages"
+    basis = "Yahoo's percentages for the fund"
     if total < 0.5:                       # no fund data: read the category name
         m = _EQUITY_RANGE.search(category or "")
         if m:
@@ -176,7 +185,7 @@ def _mix_split(category: str | None, asset_classes: dict | None,
         else:
             stock = 0.6
         bond, cash, other, total = 1 - stock, 0.0, 0.0, 1.0
-        basis = "ballpark from the category name (no fund data)"
+        basis = "a rough guess from its category name, because Yahoo has no data on the fund"
     if _GLOBAL_MIX.search(category or "") or _GLOBAL_MIX.search(name or ""):
         us = GLOBAL_US_SHARE
     elif _INTL_NAME.search(name or ""):
@@ -232,9 +241,11 @@ def recognise(h: Holding, market, *, international_qualified: float = 0.70,
     if not m.get("found"):
         r = Recognition(symbol=sym, kind="unknown", split={"other": 1.0},
                         income={"ordinary": 1.0}, recognised=False)
-        r.notes.append(f"{sym} was not found on Yahoo"
-                       + (f", nor was its similar_public_fund {h.proxy}" if h.proxy else "")
-                       + "; give a similar public fund as \"similar_public_fund\"")
+        r.notes.append(f"{sym} isn't on Yahoo"
+                       + (f", and neither is the similar public fund you named, {h.proxy}"
+                          if h.proxy else "")
+                       + ". To fix this, name a similar public fund for it as "
+                         "\"similar_public_fund\" in your household file.")
         if h.yield_ is not None:
             r.yield_, r.yield_source = h.yield_, "your file"
         return r
@@ -246,8 +257,8 @@ def recognise(h: Holding, market, *, international_qualified: float = 0.70,
                     market_cap=m.get("market_cap"), exchange=m.get("exchange"),
                     top_holdings=m.get("top_holdings"))
     if meta_symbol != sym:
-        r.notes.append(f"{sym} is not on Yahoo; described by its similar_public_fund "
-                       f"{meta_symbol}")
+        r.notes.append(f"{sym} isn't on Yahoo, so it is described by the similar public fund "
+                       f"you named, {meta_symbol}.")
     treasury = muni = reit = False
     if qt == "EQUITY":
         r.kind = "stock"
@@ -265,7 +276,8 @@ def recognise(h: Holding, market, *, international_qualified: float = 0.70,
         if tier == EXCLUDE and ac.startswith("multi-asset mix"):
             r.kind = "mix_fund"
             r.split, basis = _mix_split(cat, m.get("asset_classes"), name)
-            r.notes.append(f"{sym}: split by {basis}")
+            r.notes.append(f"{sym} is a target-date or balanced fund. It is split into stocks, "
+                           f"bonds and cash by {basis}.")
         else:
             if tier == EXCLUDE or tier == "unclassified":
                 ac = EXCLUDED_CATEGORY_CLASS.get(cat or "")
@@ -275,27 +287,30 @@ def recognise(h: Holding, market, *, international_qualified: float = 0.70,
             if ac in CLASS_GROUP:
                 r.asset_class, r.split = ac, _split_for_class(ac)
                 if cat in EXCLUDED_CATEGORY_CLASS:
-                    r.notes.append(f"{sym}: category '{cat}' counted as "
-                                   f"{GROUP_LABEL[next(iter(r.split))]}"
-                                   + ("; its payouts are taxed as ordinary income, since they "
-                                      "come mostly from selling options"
+                    r.notes.append(f"{sym} is in Morningstar's \"{cat}\" category, which this "
+                                   f"tool counts as {GROUP_TEXT[next(iter(r.split))]}."
+                                   + (" Its payouts are taxed as ordinary income, because they "
+                                      "come mostly from selling options."
                                       if cat in OPTION_INCOME_CATEGORIES else ""))
             elif sum(float(v or 0) for v in ac_data.values()) >= 0.5:
                 r.split, _ = _mix_split(None, ac_data, name)
-                r.notes.append(f"{sym}: Yahoo gives no category ({cat or 'none'}); split by "
-                               f"its stock/bond/cash percentages: {split_text(r.split)}")
+                r.notes.append(f"{sym}: Yahoo gives no category for it that this tool "
+                               f"recognises (\"{cat or 'none'}\"), so it is split by Yahoo's "
+                               f"percentages for it: {split_text(r.split)}.")
             else:
                 r.split, r.recognised = {"other": 1.0}, False
-                r.notes.append(f"{sym}: category '{cat or 'none'}' is not recognised; "
-                               f"counted as Other. Give a similar public fund as "
-                               f"\"similar_public_fund\" to fix this")
+                r.notes.append(f"{sym} is in a category this tool doesn't recognise "
+                               f"(\"{cat or 'none'}\"), so it is counted as \"Other\". To fix "
+                               f"this, name a similar public fund for it as "
+                               f"\"similar_public_fund\" in your household file.")
         treasury = r.asset_class in TREASURY_CLASSES or (
             r.split.keys() <= {"bonds", "cash"} and bool(_TREASURY_NAME.search(name or "")))
         muni = r.asset_class == "muni"
         reit = r.asset_class in ("real_estate", "global_real_estate")
     else:
         r.split, r.recognised = {"other": 1.0}, False
-        r.notes.append(f"{sym}: Yahoo type '{qt}' is not handled; counted as Other")
+        r.notes.append(f"{sym} is a kind of security this tool doesn't handle (Yahoo calls it "
+                       f"\"{qt}\"), so it is counted as \"Other\".")
 
     if h.state_tax_free is not None:
         treasury = h.state_tax_free
@@ -369,29 +384,35 @@ def candidates(h: Holding, r: Recognition, chains: dict[str, tuple[str, ...]] | 
     sym = r.meta_symbol or r.symbol
     out: list[Candidate] = []
     if h.proxy:
-        out.append(Candidate({h.proxy: 1.0}, "your file", f"you named {h.proxy}", always=True))
-    if r.kind in ("money_market", "cash"):
-        out.append(Candidate({MONEY_MARKET_STAND_IN: 1.0}, "money-market rule",
-                             f"a money-market fund keeps a $1 price, so its price history shows "
-                             f"no return; {MONEY_MARKET_STAND_IN} (T-bills) stands in",
+        out.append(Candidate({h.proxy: 1.0}, "your file",
+                             f"{h.proxy} is the similar public fund you named for it.",
                              always=True))
+    if r.kind in ("money_market", "cash"):
+        why = ("Cash has no price history" if r.kind == "cash" else
+               "A money-market fund's price stays at $1, so its price history shows no return")
+        out.append(Candidate({MONEY_MARKET_STAND_IN: 1.0}, "money-market rule",
+                             f"{why}; {MONEY_MARKET_STAND_IN}, a fund of Treasury bills, stands "
+                             f"in for it.", always=True))
         return out
     if sym in RISK_PROXY_MAP:
         p = RISK_PROXY_MAP[sym]
-        out.append(Candidate({p: 1.0}, "what-if's fixed list", f"{p} is what-if's stand-in for {sym}"))
+        out.append(Candidate({p: 1.0}, "what-if's fixed list",
+                             f"{p} is the what-if tool's stand-in for it."))
     for t in chains.get(sym, ()):
         if t != sym:
             out.append(Candidate({t: 1.0}, "fund list near-copy",
-                                 f"{t} is in {sym}'s near-copy group in the fund list"))
+                                 f"{t} is a near-copy of it in the fund list."))
     if r.category in CATEGORY_PROXY:
         p = CATEGORY_PROXY[r.category]
-        out.append(Candidate({p: 1.0}, "category table", f"{p} stands in for category {r.category}"))
+        out.append(Candidate({p: 1.0}, "category table",
+                             f"{p} stands in for funds in Morningstar's \"{r.category}\" "
+                             f"category."))
     if r.kind == "stock":
         p = SECTOR_FUND.get(r.sector or "")
         if p:
             out.append(Candidate({p: 1.0}, "sector fund",
-                                 f"{p} ({r.sector} sector fund); a sector fund falls less "
-                                 f"than a single stock"))
+                                 f"{p} is a fund of {r.sector} stocks. A sector fund falls "
+                                 f"less than a single stock, so the loss may be too small."))
     if r.kind == "mix_fund":
         blend: dict[str, float] = {}
         for g, f in r.split.items():
@@ -401,19 +422,24 @@ def candidates(h: Holding, r: Recognition, chains: dict[str, tuple[str, ...]] | 
         if blend:
             s = sum(blend.values())
             out.append(Candidate({t: v / s for t, v in blend.items()}, "fund's split",
-                                 "a blend of index funds in the fund's stock/bond/cash split"))
+                                 "A blend of index funds stands in for it, in the fund's "
+                                 "own split between stocks, bonds and cash."))
     p = CLASS_STAND_IN.get(r.asset_class or "")
     if p:
-        out.append(Candidate({p: 1.0}, "asset-class fund", f"{p} for {r.asset_class}"))
+        out.append(Candidate({p: 1.0}, "asset-class fund",
+                             f"{p} stands in for {CLASS_TEXT.get(r.asset_class, r.asset_class)}."))
     if len(r.split) == 1:
         g = next(iter(r.split))
         p = GROUP_STAND_IN.get(g)
         if p:
-            out.append(Candidate({p: 1.0}, "asset-class fund", f"{p} for {GROUP_LABEL[g]}"))
+            out.append(Candidate({p: 1.0}, "asset-class fund",
+                                 f"{p} stands in for {GROUP_TEXT[g]}."))
     elif r.split and r.kind != "mix_fund":       # global stock funds
         blend = {GROUP_STAND_IN[g]: f for g, f in r.split.items() if g in GROUP_STAND_IN}
         if blend:
-            out.append(Candidate(blend, "asset-class fund", "a blend of index funds"))
+            out.append(Candidate(blend, "asset-class fund",
+                                 "A blend of index funds for US and international stocks stands "
+                                 "in for it."))
     return out
 
 

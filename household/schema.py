@@ -472,7 +472,7 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
         return "settings." + (written.get(k) or SETTING_NAMES.get(k, k))
 
     for k in sorted(set(raw_s) - _SETTING_KEYS):
-        warnings.append(f"settings: unknown key '{k}' ignored")
+        warnings.append(f"settings: \"{k}\" isn't a setting this tool knows, so it is ignored.")
     s_kwargs: dict[str, Any] = {}
     for k in _SETTING_KEYS & set(raw_s):
         v = raw_s[k]
@@ -558,7 +558,7 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
         where = f"account '{name}'"
         ra, a_written = _read_names(ra, ACCOUNT_NAMES, where, problems)
         for k in sorted(set(ra) - _ACCOUNT_KEYS):
-            warnings.append(f"{where}: unknown key '{k}' ignored")
+            warnings.append(f"{where}: \"{k}\" isn't a key this tool knows, so it is ignored.")
         if name in names:
             problems.append(f"{where}: two accounts have this name")
         names.add(name)
@@ -595,14 +595,15 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
             how = str(rc.get("every") or "monthly").strip().lower()
             every = HOW_OFTEN.get(how)
             if every is None:
-                warnings.append(f"{where}: contribution "
-                                f"{c_written.get('every', CONTRIBUTION_NAMES['every'])} "
-                                f"'{how}' read as monthly")
+                warnings.append(f"{where}: the contribution's "
+                                f"\"{c_written.get('every', CONTRIBUTION_NAMES['every'])}\" is "
+                                f"\"{how}\", which this tool doesn't recognise, so it is read "
+                                f"as monthly.")
                 every = "month"
             acct.contributions.append({"symbol": sym, "amount": amt, "every": every})
             if acct.menu and sym not in acct.menu:
-                warnings.append(f"{where}: contribution goes to {sym}, which is not in "
-                                f"{a_written.get('menu', ACCOUNT_NAMES['menu'])}")
+                warnings.append(f"{where}: the contribution goes to {sym}, which isn't listed "
+                                f"in \"{a_written.get('menu', ACCOUNT_NAMES['menu'])}\".")
         for rb in ra.get("recent_buys") or []:
             rb = _clean(rb or {})
             sym = str(rb.get("symbol") or "").strip().upper()
@@ -620,8 +621,8 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
             if n in near_term_names(settings, accounts)]
     if both and (settings.retirement_limit or NO_LIMIT) < NO_LIMIT:
         warnings.append(f"settings: {', '.join(both)} {'is' if len(both) == 1 else 'are'} "
-                        f"under both {setting('near_term_accounts')} and "
-                        f"{setting('retirement_accounts')}; both limits apply")
+                        f"listed under both {setting('near_term_accounts')} and "
+                        f"{setting('retirement_accounts')}, so both limits apply.")
 
     keep_name = top_written.get("keep", TOP_NAMES["keep"])
     keep: list[dict[str, Any]] = []
@@ -634,7 +635,7 @@ def parse(data: dict, *, today: _dt.date | None = None, source: str | None = Non
             problems.append(f"{keep_name}: no account named '{acct_name}'")
             continue
         if not any(h.symbol == sym for h in acct.holdings):
-            warnings.append(f"{keep_name}: {sym} is not held in '{acct_name}'")
+            warnings.append(f"{keep_name}: {sym} isn't held in \"{acct_name}\".")
         keep.append({"account": acct_name, "symbol": sym, "at_least": amt or 0.0})
 
     if problems:
@@ -658,7 +659,7 @@ def _holding(rh: dict, where: str, acct: Account, problems: list[str],
         return written.get(k) or HOLDING_NAMES.get(k, k)
 
     for k in sorted(set(rh) - _HOLDING_KEYS):
-        warnings.append(f"{what}: unknown key '{k}' ignored")
+        warnings.append(f"{what}: \"{k}\" isn't a key this tool knows, so it is ignored.")
     h = Holding(
         symbol=sym,
         shares=_number(rh.get("shares"), f"{what} shares", problems),
@@ -697,7 +698,8 @@ def _holding(rh: dict, where: str, acct: Account, problems: list[str],
             problems.append(f"{what}: purchases add up to {total:,.4f} shares, "
                             f"the holding says {h.shares:,.4f}")
         if not acct.taxable:
-            warnings.append(f"{what}: purchases are only used in taxable accounts; ignored here")
+            warnings.append(f"{what}: purchases are only used in taxable accounts, so the ones "
+                            f"listed here are ignored.")
             h.lots = []
     if h.shares is None and h.value is None and sym not in CASH_SYMBOLS:
         problems.append(f"{what}: give shares, {name('lots')} or {name('value')}")
