@@ -3,15 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from .render import _num, fund_yield_lines, money, pct
+from .render import (ACCOUNT_KIND, _and, _and_comma, _lim, _num, fund_yield_lines, money,
+                     pct)
 from .schema import CASH_SYMBOLS
 
 # what each kind of account is, for the headings of the trades
-ACCOUNT_KIND = {"taxable": "a taxable account",
-                "traditional": "a traditional account: tax is due when you withdraw",
-                "roth": "a Roth account", "hsa": "a health savings account (HSA)"}
-
-
 def _shares(t: dict[str, Any]) -> str:
     if t["shares"] is None:
         return "—"
@@ -31,24 +27,6 @@ def _year_row(before: dict, after: dict, limit: float | None) -> str:
         return row
     ok = "—" if not after["judged"] else ("yes" if a >= -limit - 1e-9 else "**no**")
     return f"{row} {ok} |"
-
-
-def _lim(v: float) -> str:
-    """0.15 -> '15%', 0.125 -> '12.5%'."""
-    return f"{round(v * 100, 4):g}%"
-
-
-def _and(items: list[str]) -> str:
-    """'a', 'a and b', 'a, b and c'."""
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
-def _and_comma(items: list[str]) -> str:
-    """As _and, but with a comma before the last item when an item holds "and"
-    itself: '10% for IRA and Roth, and 2% for Brokerage'."""
-    if len(items) == 1 or not any(" and " in x for x in items):
-        return _and(items)
-    return ", ".join(items[:-1]) + ", and " + items[-1]
 
 
 def _group(near: dict) -> str:
@@ -137,9 +115,6 @@ def markdown(res: dict[str, Any]) -> str:
         push(f"- **Check before trading:** the IRS may count {x} as the same holding as "
              f"{', '.join(w['sold'])}, which the plan sells at a loss. If it does, you can't "
              f"deduct the loss (see \"Wash-sale calendar\").")
-    yb = {y["year"]: y for y in b["years"]}
-    parts = [f"{y['year']} {pct(yb[y['year']]['your_money'], True)} → "
-             f"{pct(y['your_money'], True)}" for y in a["years"] if y["judged"]]
     judged = [y for y in a["years"] if y["judged"]]
     bad = [y for y in judged if whole and y["your_money"] < -limit - 1e-9]
     if not whole:
@@ -155,8 +130,8 @@ def markdown(res: dict[str, Any]) -> str:
         verdict = (f"Your {_lim(limit)} limit can't be met with these rules; the closest the "
                    f"plan gets is {pct(worst['your_money'], True)} in {worst['year']}.")
     text = (f"{pct(b['mix']['stocks']['your_share'])} in stocks now, "
-            f"{pct(a['mix']['stocks']['your_share'])} after the trades. Return in past bad "
-            f"years, now → after the trades: {', '.join(parts)}. {verdict}")
+            f"{pct(a['mix']['stocks']['your_share'])} after the trades. "
+            f"{_years_text(b['years'], a['years'], 'your')} {verdict}")
     if a["daily"]["performed"] and a["daily"]["worst"] is not None:
         text += " " + _daily_text(a["daily"], judge=whole)
     push(f"- **All your money:** {text}")
@@ -755,13 +730,33 @@ def _tightened(res: dict[str, Any]) -> str:
 
 
 def _daily_text(d: dict[str, Any], judge: bool) -> str:
-    """'With daily prices (the what-if check), the worst year is -9.9% (2008): within
-    the limit.'"""
-    text = (f"With daily prices (the what-if check), the worst year is "
-            f"{pct(d['worst'], True)} ({d['worst_year']})")
+    """'With daily prices (the what-if check), the worst year is 2008, with a return of
+    -9.9%, which is within the limit.'"""
+    text = (f"With daily prices (the what-if check), the worst year is {d['worst_year']}, "
+            f"with a return of {pct(d['worst'], True)}")
     if judge and d["within"] is not None:
-        text += ": within the limit" if d["within"] else ": **past the limit**"
+        text += (", which is within the limit" if d["within"]
+                 else ", which is **past the limit**")
     return text + "."
+
+
+def _years_text(before: list[dict[str, Any]], after: list[dict[str, Any]], whose: str) -> str:
+    """'In 2008, your money would have returned -0.3% as it is now and -8.0% after the
+    trades; in 2020, +2.3% and +5.6%; and in 2022, -0.9% and -4.3%.'"""
+    yb = {y["year"]: y for y in before}
+    judged = [y for y in after if y["judged"]]
+    if not judged:
+        return "No past bad year has price data for enough of the money to be checked."
+
+    def pair(y: dict[str, Any]) -> tuple[str, str]:
+        return pct(yb[y["year"]]["your_money"], True), pct(y["your_money"], True)
+
+    b, a = pair(judged[0])
+    parts = [f"In {judged[0]['year']}, {whose} money would have returned {b} as it is now and "
+             f"{a} after the trades"]
+    parts += [f"in {y['year']}, {pair(y)[0]} and {pair(y)[1]}" for y in judged[1:]]
+    return (parts[0] if len(parts) == 1
+            else "; ".join(parts[:-1]) + "; and " + parts[-1]) + "."
 
 
 def _list(items: list[str]) -> str:
@@ -773,9 +768,6 @@ def _list(items: list[str]) -> str:
 def _near_summary(near: dict[str, Any]) -> str:
     """The near-term accounts' own losses before and after, against their limit."""
     nb, na = near["before"], near["after"]
-    yb = {y["year"]: y for y in nb["years"]}
-    parts = [f"{y['year']} {pct(yb[y['year']]['your_money'], True)} → "
-             f"{pct(y['your_money'], True)}" for y in na["years"] if y["judged"]]
     lim = near["limit"]
     one = len(near["accounts"]) == 1
     its = "its" if one else "their"
@@ -789,8 +781,8 @@ def _near_summary(near: dict[str, Any]) -> str:
                         + ("" if near["reachable"] else
                            "; the limit can't be met with these rules") + ".")
     text = (f"{pct(nb['mix']['stocks']['your_share'])} in stocks now, "
-            f"{pct(na['mix']['stocks']['your_share'])} after the trades. Return in past bad "
-            f"years, now → after the trades: {', '.join(parts)}. {verdict}")
+            f"{pct(na['mix']['stocks']['your_share'])} after the trades. "
+            f"{_years_text(nb['years'], na['years'], its)} {verdict}")
     d = na["daily"]
     if lim is not None and d["performed"] and d["worst"] is not None:
         text += " " + _daily_text(d, judge=True)

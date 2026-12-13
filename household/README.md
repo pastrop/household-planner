@@ -19,8 +19,10 @@ parts that take a lot of lookups or arithmetic by hand:
   is weighted by your money. A single stock uses its own loss (AAPL fell
   56.9% in 2008), not its index's. Any holding without 2008 data gets a
   long-history stand-in.
-- **What-if's checks on the whole household.** These are the daily-data
-  stress years, the simulation and the correlations, run unchanged.
+- **Checks with daily prices (what-if).** The what-if tool's checks, run
+  unchanged on the whole household: the past bad years with daily prices, a
+  simulation of the next years, and how closely the holdings move together.
+  The report explains each one in plain words.
 - **Tax and returns.** It shows the yearly tax on dividends and interest in
   taxable accounts, and each holding's return after tax and after inflation.
 - **Warnings.** These cover the wash-sale rule (same ticker only in H1),
@@ -868,9 +870,9 @@ like 2008 Brokerage would lose about $10,000 instead of $36,800.
 
 The report then adds:
 - a summary line, "Brokerage: 0.0% in stocks now, 36.0% after the trades.
-  Return in past bad years, now → after the trades: 2008 +2.8% → −10.0%,
-  2020 +0.8% → +9.1%, 2022 +0.9% → −10.0%. Each of these years stays within
-  its 10% limit.";
+  In 2008, its money would have returned +2.8% as it is now and −10.0% after
+  the trades; in 2020, +0.8% and +9.1%; and in 2022, +0.9% and −10.0%. Each
+  of these years stays within its 10% limit.";
 - "Losses by group of accounts": each group's return in past bad years, as a
   percentage of the group's own money;
 - "Other limits for Brokerage": the table above, after planning;

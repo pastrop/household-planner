@@ -140,7 +140,9 @@ def test_example_report(example, tmp_path):
     assert "| Sell | BND | 2021-08-02 | 625 | $50,000 | -$6,000 |" in text
     assert ("- **Trades:** 6 trades in 3 accounts, which save $870 of tax this year, because "
             "the losses sold are larger than the gains.") in text
-    assert "2008 -32.2% → -15.0%" in text
+    assert ("In 2008, your money would have returned -32.2% as it is now and -15.0% after the "
+            "trades; in 2020,") in text
+    assert "→" not in text
     assert "Check VBTLX in 401(k) before you buy it" in text
     # whole sentences: the tax, the accounts' headings, the rows marked "(yours)"
     assert ("- **Sales in taxable accounts:** $0 of gains and $6,000 of losses, so a net loss "
@@ -683,9 +685,10 @@ def test_the_report_shows_each_group(soon):
             "- All your accounts together: 15% of your money.\n"
             "- Brokerage (your taxable account): 15% of its own money, the same as for all "
             "your accounts together.\n") in text
-    assert ("- **Brokerage:** 0.0% in stocks now, 49.2% after the trades. Return in past bad "
-            "years, now → after the trades: 2008 +2.8% → -15.0%, 2020 +0.8% → +11.7%, "
-            "2022 +0.9% → -13.1%. Each of these years stays within its 15% limit.") in text
+    assert ("- **Brokerage:** 0.0% in stocks now, 49.2% after the trades. In 2008, its money "
+            "would have returned +2.8% as it is now and -15.0% after the trades; in 2020, "
+            "+0.8% and +11.7%; and in 2022, +0.9% and -13.1%. Each of these years stays within "
+            "its 15% limit.") in text
     assert ("Each group's return in past bad years, as a percentage of the group's own "
             "money, before and after the trades. The loss limits: 15% for Brokerage; 15% for "
             "all your money together.") in text
@@ -1034,8 +1037,8 @@ def test_the_report_without_a_household_limit(separate):
             "- Brokerage (your taxable account): 2% of its own money.\n"
             "- All your accounts together: no limit.\n") in text
     assert ". There is no limit for all your accounts together." in text
-    assert ("- **IRA:** 0.0% in stocks now, 50.7% after the trades. Return in past bad years, "
-            "now → after the trades: 2008 +2.8% → -15.0%") in text
+    assert ("- **IRA:** 0.0% in stocks now, 50.7% after the trades. In 2008, its money would "
+            "have returned +2.8% as it is now and -15.0% after the trades;") in text
     assert ("| Year | Before the trades | After the trades |\n|---|---:|---:|\n"
             in text)                                         # no verdict column
     assert "| Year | IRA: before | after | Brokerage: before | after |" in text
@@ -1134,9 +1137,9 @@ def test_retirement_settings_are_checked(settings, problem):
 
 def test_an_account_under_both_limits_is_named():
     hh = soon_and_later({"retirement_accounts": ["IRA", "Brokerage"], "retirement_limit": .2})
-    assert hh.warnings == ["settings: Brokerage is under both "
+    assert hh.warnings == ["settings: Brokerage is listed under both "
                            "settings.taxable_accounts_limit_applies_to and "
-                           "settings.retirement_accounts; both limits apply"]
+                           "settings.retirement_accounts, so both limits apply."]
     # without a limit of their own the list limits nothing: no warning
     assert soon_and_later({"retirement_accounts": ["IRA", "Brokerage"]}).warnings == []
 
@@ -1147,8 +1150,10 @@ def test_the_check_without_a_household_limit(market):
     assert [y["within"] for y in res["stress"]["years"]] == [None, None, None]
     assert res["stress"]["breaches"] == []
     text = render.markdown(res)
-    assert "no loss limit for all accounts together" in text
-    assert "| 2008 | +2.8% | +2.8% | 100% | — |" in text
+    assert ("You set no loss limit for all your accounts together, so this report doesn't "
+            "check the losses below against a limit.") in text
+    assert "| 2008 | +2.8% | +2.8% | 100% |\n" in text          # no column for a limit
+    assert "Within your" not in text
 
 
 def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsys):

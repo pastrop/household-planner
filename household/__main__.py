@@ -318,7 +318,7 @@ def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = Tr
 def _check(args) -> int:
     from .check import run_check
     from .market import YahooMarket
-    from .render import pct, write
+    from .render import daily_text, money, pct, write, years_notes
 
     try:
         hh = schema.load(args.path)
@@ -331,10 +331,12 @@ def _check(args) -> int:
     if args.limit is not None:
         hh.settings.limit = args.limit
         hh.limit_given = True
-    n = sum(len(a.holdings) for a in hh.accounts)
-    print(f"Checking {len(hh.accounts)} accounts, {n} holdings. Yahoo data is cached in "
-          f"household/.cache; what-if's daily-data checks take a few seconds more"
-          + ("" if not args.no_whatif else " (skipped)") + " ...")
+    n, na = sum(len(a.holdings) for a in hh.accounts), len(hh.accounts)
+    print(f"Checking {na} account{'s' if na != 1 else ''} with {n} "
+          f"holding{'s' if n != 1 else ''}. Price data from Yahoo is kept in household/.cache.")
+    print("Working out the losses in past bad years"
+          + ("" if args.no_whatif else " and checking them with daily prices (what-if)")
+          + " ...")
     try:
         res = run_check(hh, YahooMarket(refresh=args.refresh), with_whatif=not args.no_whatif)
     except schema.InputError as exc:
@@ -343,19 +345,34 @@ def _check(args) -> int:
         return 1
     out_dir = args.out or os.path.dirname(os.path.abspath(args.path))
     md, js = write(res, out_dir)
-    t, st = res["totals"], res["stress"]
-    print(f"\nYour money ${t['your_money']:,.0f} of ${t['broker']:,.0f} at the brokers")
+    t, st, limit = res["totals"], res["stress"], hh.settings.limit
+    if round(t["your_money"]) == round(t["broker"]):
+        print(f"\nYour money: {money(t['your_money'])}, the same as your brokers show.")
+    else:
+        print(f"\nYour money: {money(t['your_money'])}. Your brokers show "
+              f"{money(t['broker'])}.")
+    print("\nReturn of your money in past bad years:")
     for y in st["years"]:
-        mark = ("" if not y["judged"] or y["within"] is None
-                else ("  within" if y["within"] else "  OUTSIDE the limit"))
-        print(f"  {y['year']}: {pct(y['your_money'], True)} (coverage {pct(y['coverage'], digits=0)})"
-              f"{mark}")
+        print(f"  {y['year']}  {pct(y['your_money'], True):>7}")
+    notes = years_notes(st, limit)
+    if limit >= schema.NO_LIMIT:
+        notes.append("There is no loss limit for all your accounts together, so these years "
+                     "aren't checked against one.")
+    daily = daily_text(res.get("whatif") or {}, limit)
+    for line in notes + ([daily] if daily else []):
+        print(line)
+    print()
     if res["companies"]["rows"]:
         c = res["companies"]["rows"][0]
-        print(f"Largest company: {c['company']} {pct(c['share'])} of your money")
-    print(f"Yearly tax on dividends and interest: ${res['tax']['total']:,.0f}")
-    print(f"Warnings: {len(res['warnings'])}")
-    print(f"\nWrote {md}\n      {js}")
+        print(f"Largest company: {c['company']}, {pct(c['share'])} of your money, counting its "
+              f"shares inside your funds.")
+    if res["tax"]["rows"]:
+        print(f"Yearly tax on dividends and interest in your taxable accounts: "
+              f"{money(res['tax']['total'])}.")
+    nw = len(res["warnings"])
+    print(f"The report lists {nw} warning{'s' if nw != 1 else ''} at its end." if nw
+          else "The report has no warnings.")
+    print(f"\nThe report is in:\n  {md}\n  {js}")
     return 0
 
 
