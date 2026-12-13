@@ -389,7 +389,11 @@ def test_the_report_shows_the_simulation(simulated):
     assert 'from the table "Other limits for Brokerage".' in sec
     assert "the T-bill rate of each past year drawn" in sec
     assert "share of paths" not in sec
-    assert "AGG's own returns" not in sec or "AGG's own returns for" in sec
+    assert "AGG's own yearly returns" not in sec or "AGG's own yearly returns for" in sec
+    assert "### How the paths were made, and what they leave out" in sec
+    assert ("For each column, every year's growth is multiplied by the same number, chosen to "
+            "give that column's rate.") in sec
+    assert "- **Drops:** the simulated paths drop further than real decades did." in sec
     assert "stock_returns_to_simulate" in sec
 
 
@@ -416,7 +420,8 @@ def test_cli_plan_with_and_without_the_simulation(tmp_path, hmarket, monkeypatch
     monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: hmarket)
     monkeypatch.setattr(tp.classify, "near_copy_chains", lambda: th.CHAINS)
     assert cli.main(["plan", th.EXAMPLE, "--out", str(tmp_path), "--no-whatif"]) == 0
-    assert "runs each table's limits through simulated 10-year paths" in capsys.readouterr().out
+    assert ("The report's section \"Other limits over 10 years\" shows how the plan at each "
+            "other limit might do over the next 10 years.") in capsys.readouterr().out
     md = (tmp_path / "household_plan.md").read_text()
     assert "## Other limits over 10 years: 10,000 simulated paths" in md
     assert json.loads((tmp_path / "household_plan.json").read_text())["simulation"]["tables"]

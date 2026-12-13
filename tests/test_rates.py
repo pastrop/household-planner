@@ -147,36 +147,48 @@ def test_years_in_a_funds_name():
     assert R.name_years("Vanguard 500 Index Fund") is None
 
 
+# how a fund's yield is worked out: the parts of the text that repeat
+NOFEE = "; Yahoo doesn't give the fund's fee, so none is taken off"
+CORP = "corporate bonds, which yield that much more than Treasuries)"
+
+
 @pytest.mark.parametrize("symbol,value,basis", [
     # money-market funds: a 3-month bill; Yahoo has no fee for them
-    ("VUSXX", .0438, "3-month Treasury bill 4.38% (fee not on Yahoo)"),
-    ("VMFXX", .0438, "3-month Treasury bill 4.38% (fee not on Yahoo)"),
+    ("VUSXX", .0438, "4.38% (the 3-month Treasury bill yield)" + NOFEE),
+    ("VMFXX", .0438, "4.38% (the 3-month Treasury bill yield)" + NOFEE),
     # Treasury-bill funds: the bills they hold, less their fee
-    ("SGOV", .0433 - .0009, "1.5-month Treasury bill 4.33% − 0.09% fee"),
-    ("SHV", .0438 - .0015, "3-month Treasury bill 4.38% − 0.15% fee"),
+    ("SGOV", .0433 - .0009, "4.33% (the 1.5-month Treasury bill yield) − 0.09% (the fund's fee)"),
+    ("SHV", .0438 - .0015, "4.38% (the 3-month Treasury bill yield) − 0.15% (the fund's fee)"),
     # Treasury funds: the years in the name, else the category's typical years
-    ("VGIT", .0478, "5-year Treasury 4.78% (fee not on Yahoo)"),
-    ("IEF", .0488 - .0015, "8.5-year Treasury 4.88% − 0.15% fee"),
-    ("TLT", .0533 - .0015, "25-year Treasury 5.33% − 0.15% fee"),
+    ("VGIT", .0478, "4.78% (the 5-year Treasury yield)" + NOFEE),
+    ("IEF", .0488 - .0015, "4.88% (the 8.5-year Treasury yield) − 0.15% (the fund's fee)"),
+    ("TLT", .0533 - .0015, "5.33% (the 25-year Treasury yield) − 0.15% (the fund's fee)"),
     # bond funds with corporate bonds: their share times what corporate bonds of the
     # same years pay more
     ("AGG", .0488 + .25 * .0114 - .0003,
-     "8.5-year Treasury 4.88% + 25% in corporate bonds × 1.14% more − 0.03% fee"),
+     "4.88% (the 8.5-year Treasury yield) + 25% × 1.14% (its 25% in " + CORP + " − 0.03% "
+     "(the fund's fee)"),
     ("VBIRX", .0474 + .30 * .00755 - .0006,
-     "3-year Treasury 4.74% + 30% in corporate bonds × 0.76% more − 0.06% fee"),
+     "4.74% (the 3-year Treasury yield) + 30% × 0.76% (its 30% in " + CORP + " − 0.06% "
+     "(the fund's fee)"),
+    # all in corporate bonds: no share to multiply by
     ("VCSH", .0474 + .00755 - .0003,
-     "3-year Treasury 4.74% + 100% in corporate bonds × 0.76% more − 0.03% fee"),
+     "4.74% (the 3-year Treasury yield) + 0.76% (its corporate bonds yield that much more "
+     "than Treasuries) − 0.03% (the fund's fee)"),
     ("LQD", .04963 + .0114 - .0014,
-     "11-year Treasury 4.96% + 100% in corporate bonds × 1.14% more − 0.14% fee"),
+     "4.96% (the 11-year Treasury yield) + 1.14% (its corporate bonds yield that much more "
+     "than Treasuries) − 0.14% (the fund's fee)"),
     # "Government/Credit" holds both kinds: the category's share stands
     ("GVCR", .0488 + .25 * .0114 - .0005,
-     "8.5-year Treasury 4.88% + 25% in corporate bonds × 1.14% more − 0.05% fee"),
+     "4.88% (the 8.5-year Treasury yield) + 25% × 1.14% (its 25% in " + CORP + " − 0.05% "
+     "(the fund's fee)"),
     # inflation-protected: what it pays over inflation, plus the household's inflation
     ("VAIPX", .0271 + .001 / 6 + .025 - .001,            # 7.5 years: a sixth of 7 to 10
-     "7.5-year inflation-protected Treasury 2.73% + your 2.50% expected inflation − 0.10% fee"),
+     "2.73% (the 7.5-year inflation-protected Treasury yield) + 2.50% (your expected "
+     "inflation) − 0.10% (the fund's fee)"),
     ("VTIP", .0264 + .025 - .0003,
-     "5-year inflation-protected Treasury 2.64% (the shortest the Treasury publishes) + your "
-     "2.50% expected inflation − 0.03% fee"),
+     "2.64% (the 5-year inflation-protected Treasury yield, the shortest the Treasury "
+     "publishes) + 2.50% (your expected inflation) − 0.03% (the fund's fee)"),
 ])
 def test_fund_earns_todays_yield(market, symbol, value, basis):
     r = classify.recognise(Holding(symbol=symbol), market)
@@ -198,11 +210,12 @@ def test_without_the_corporate_rate_the_text_says_so():
     no_spread = R.Rates(as_of=RATES.as_of, nominal=RATES.nominal, real=RATES.real)
     got = R.fund_yield(R.Terms("nominal", 8.5, 0.25), no_spread, inflation=.025, fee=.0003)
     assert got == (pytest.approx(.0488 - .0003),
-                   "8.5-year Treasury 4.88% − 0.03% fee (left out: the extra yield of its 25% "
-                   "in corporate bonds, which couldn't be downloaded)")
+                   "4.88% (the 8.5-year Treasury yield) − 0.03% (the fund's fee); the extra "
+                   "yield of its 25% in corporate bonds is left out, because it couldn't be "
+                   "downloaded")
     # a Treasury fund needs no corporate rate
     got = R.fund_yield(R.Terms("nominal", 5, 0.0), no_spread, inflation=.025, fee=.0005)
-    assert got[1] == "5-year Treasury 4.78% − 0.05% fee"
+    assert got[1] == "4.78% (the 5-year Treasury yield) − 0.05% (the fund's fee)"
 
 
 def test_your_yield_and_no_rates_win(market):
@@ -215,7 +228,7 @@ def test_your_yield_and_no_rates_win(market):
 def test_inflation_comes_from_the_settings(market):
     r = classify.recognise(Holding(symbol="VAIPX"), market, inflation=0.03)
     assert r.yield_ == pytest.approx(0.02727 + 0.03 - 0.001, abs=1e-5)
-    assert "your 3.00% expected inflation" in r.yield_basis
+    assert "+ 3.00% (your expected inflation)" in r.yield_basis
 
 
 def test_fee_fields():
@@ -410,13 +423,15 @@ def test_check_report_shows_what_cash_and_bond_funds_earn(market):
     assert "cash and bond funds earn today's market yields (see What cash and bond funds " \
            "earn). Inflation" in md
     assert "## What cash and bond funds earn" in md
-    assert ("Treasury yields of 9 December 2026, from the US Treasury; corporate bonds paid "
-            "0.67% to 1.14% more than Treasuries on 8 December 2026, depending on their "
-            "years to maturity (ICE BofA US Corporate indexes, from FRED).") in md
+    assert ("The Treasury yields are the US Treasury's for 9 December 2026. On 8 December "
+            "2026, corporate bonds yielded 0.67% to 1.14% more than Treasuries that mature at "
+            "the same time (ICE BofA US Corporate indexes, from FRED).") in md
     # 4.88% + 25% × 1.14% − 0.03% = 5.135%
-    assert ("| AGG | 5.13% | 8.5-year Treasury 4.88% + 25% in corporate bonds × 1.14% more "
-            "− 0.03% fee | 4.20% |") in md
-    assert "| VUSXX | 4.38% | 3-month Treasury bill 4.38% (fee not on Yahoo) | 4.10% |" in md
+    assert ("| AGG | 5.13% | 4.88% (the 8.5-year Treasury yield) + 25% × 1.14% (its 25% in "
+            "corporate bonds, which yield that much more than Treasuries) − 0.03% (the fund's "
+            "fee) | 4.20% |") in md
+    assert ("| VUSXX | 4.38% | 4.38% (the 3-month Treasury bill yield); Yahoo doesn't give the "
+            "fund's fee, so none is taken off | 4.10% |") in md
     # the yearly tax uses the new yield: AGG's interest is taxed as ordinary income
     agg = next(r for r in res["tax"]["rows"] if r["symbol"] == "AGG")
     assert agg["yield"] == pytest.approx(0.05135)
@@ -428,7 +443,7 @@ def test_check_report_without_rates_is_unchanged_or_says_why():
     res = check.run_check(_household(), StaticMarket(META, th.make_prices(tp.FIRST),
                                                      rates=overall),
                           today=th.TODAY, with_whatif=False, chains=th.CHAINS)
-    assert ("corporate bonds paid 0.95% more than Treasuries on 8 December 2026 (ICE BofA "
+    assert ("On 8 December 2026, corporate bonds yielded 0.95% more than Treasuries (ICE BofA "
             "US Corporate Index, from FRED).") in render.markdown(res)
 
     plain = StaticMarket(META, th.make_prices(tp.FIRST))
@@ -442,9 +457,10 @@ def test_check_report_without_rates_is_unchanged_or_says_why():
     res = check.run_check(_household(), StaticMarket(META, th.make_prices(tp.FIRST),
                                                      rates=no_spread),
                           today=th.TODAY, with_whatif=False, chains=th.CHAINS)
-    assert ("Treasury yields of 9 December 2026, from the US Treasury. What corporate bonds "
-            "pay more than Treasuries couldn't be downloaded from FRED, so funds that hold "
-            "corporate bonds come out a little low.") in render.markdown(res)
+    assert ("The Treasury yields are the US Treasury's for 9 December 2026. The extra yield "
+            "of corporate bonds over Treasuries couldn't be downloaded from FRED, so the funds "
+            "that hold corporate bonds are expected to earn a little less than they "
+            "should.") in render.markdown(res)
 
     class Offline(StaticMarket):
         rates_note = "Today's Treasury yields could not be downloaded, so ..."
@@ -469,12 +485,13 @@ def test_each_way_a_fund_yield_is_explained():
     text = "\n".join(render.fund_yield_lines(rows, check.today_rates(
         StaticMarket(META, th.make_prices(tp.FIRST), rates=RATES))))
     assert "| AGG | 5.14% | 8.5-year Treasury ... | 4.14% |" in text
-    assert "| BND | 5.00% | your setting (yearly_yield in the household file) | — |" in text
-    assert ("| HYG | 5.70% | what it paid over the past year: Treasury yields don't "
-            "describe High Yield Bond funds | 5.70% |") in text
-    assert ("| VMSXX | 2.80% | what it paid over the past year: Treasury yields don't "
-            "describe this fund | 2.80% |") in text
-    assert "| XYZ | 4.20% | a ballpark figure: Yahoo has none | — |" in text
+    assert ('| BND | 5.00% | Your setting: "yearly_yield" in your household file. | — |'
+            in text)
+    assert ("| HYG | 5.70% | What it paid out over the past year, because Treasury yields "
+            "don't describe High Yield Bond funds. | 5.70% |") in text
+    assert ("| VMSXX | 2.80% | What it paid out over the past year, because Treasury yields "
+            "don't describe this fund. | 2.80% |") in text
+    assert "| XYZ | 4.20% | A rough figure, because Yahoo has none for this fund. | — |" in text
     # nothing without today's rates or a note about them, or without funds
     assert render.fund_yield_lines(rows, {"used": False, "note": None}) == []
     assert render.fund_yield_lines([], check.today_rates(
@@ -487,10 +504,12 @@ def test_plan_uses_todays_yields(core, market):
                                  "source": "today's rates"}
     text = plan_report.markdown(res)
     assert "while VUSXX pays 4.38% at today's rates." in text
-    assert "Ballpark returns: stocks 7.0%; cash and bond funds earn today's market yields" in text
+    assert ("It expects stocks to return 7.0% in an average year, and cash and bond funds to "
+            "earn what their bonds yield today (see \"What cash and bond funds earn\").") in text
     assert text.index("## What cash and bond funds earn") < text.index("## How it was worked out")
     # the funds it held or could buy (SGOV isn't offered: the account holds a cash fund)
     rows = {r["symbol"]: r for r in res["fund_yields"]}
     assert set(rows) == {"VUSXX", "AGG"}
-    assert rows["AGG"]["basis"] == ("8.5-year Treasury 4.88% + 25% in corporate bonds × 1.14% "
-                                    "more − 0.03% fee")
+    assert rows["AGG"]["basis"] == ("4.88% (the 8.5-year Treasury yield) + 25% × 1.14% (its "
+                                    "25% in corporate bonds, which yield that much more than "
+                                    "Treasuries) − 0.03% (the fund's fee)")

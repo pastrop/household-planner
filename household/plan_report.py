@@ -3,8 +3,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .render import TYPE_LABEL, _num, fund_yield_lines, money, pct, returns_text
+from .render import _num, fund_yield_lines, money, pct
 from .schema import CASH_SYMBOLS
+
+# what each kind of account is, for the headings of the trades
+ACCOUNT_KIND = {"taxable": "a taxable account",
+                "traditional": "a traditional account: tax is due when you withdraw",
+                "roth": "a Roth account", "hsa": "a health savings account (HSA)"}
 
 
 def _shares(t: dict[str, Any]) -> str:
@@ -36,6 +41,14 @@ def _lim(v: float) -> str:
 def _and(items: list[str]) -> str:
     """'a', 'a and b', 'a, b and c'."""
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _and_comma(items: list[str]) -> str:
+    """As _and, but with a comma before the last item when an item holds "and"
+    itself: '10% for IRA and Roth, and 2% for Brokerage'."""
+    if len(items) == 1 or not any(" and " in x for x in items):
+        return _and(items)
+    return ", ".join(items[:-1]) + ", and " + items[-1]
 
 
 def _group(near: dict) -> str:
@@ -114,15 +127,16 @@ def markdown(res: dict[str, Any]) -> str:
     real = real_trades(trades)
     n_acc = len({t["account"] for t in real})
     if real:
-        push(f"- **{len(real)} trades in {n_acc} account{'s' if n_acc != 1 else ''}.** "
-             f"Tax due now: **{money(res['tax_now'])}**" + _tax_note(res) + ".")
+        n_t = len(real)
+        push(f"- **Trades:** {n_t} trade{'s' if n_t != 1 else ''} in {n_acc} "
+             f"account{'s' if n_acc != 1 else ''}, " + _tax_note(res))
     else:
-        push("- **No trades.** The household is already as the planner would set it.")
+        push("- **No trades.** Your accounts already hold what the planner would choose.")
     checks = [(w, x) for w in res["wash_sales"] for x in w["check"]]
     for w, x in checks:
-        push(f"- **Check before trading:** {x} may count as the same holding as "
-             f"{', '.join(w['sold'])}, sold at a loss; if it does, the loss won't count "
-             f"(see the wash-sale calendar).")
+        push(f"- **Check before trading:** the IRS may count {x} as the same holding as "
+             f"{', '.join(w['sold'])}, which the plan sells at a loss. If it does, you can't "
+             f"deduct the loss (see \"Wash-sale calendar\").")
     yb = {y["year"]: y for y in b["years"]}
     parts = [f"{y['year']} {pct(yb[y['year']]['your_money'], True)} → "
              f"{pct(y['your_money'], True)}" for y in a["years"] if y["judged"]]
@@ -156,31 +170,42 @@ def markdown(res: dict[str, Any]) -> str:
         share, band = res["international_share"], res["split_band"]
         lo, hi = max(0.0, share - band), min(1.0, share + band)
         off = intl["after"] < lo - 5e-4 or intl["after"] > hi + 5e-4
-        whose = (f"you set {pct(share, digits=0)}, give or take {band * 100:.0f} points"
-                 if res.get("international_share_set", True) else
-                 f"kept within {band * 100:.0f} points of today's share unless you set "
-                 f"settings.target_international_share_of_stocks")
-        push(f"- **International stocks, as a share of your stocks:** "
-             f"{pct(intl['before'])} → {pct(intl['after'])} ({whose})"
-             + (": outside that range, because meeting it would cost more than 25 cents "
-                "per dollar moved." if off else "."))
+        points = f"{band * 100:.0f} percentage points"
+        keep = (f"The plan keeps this share between {_lim(lo)} and {_lim(hi)}: the "
+                f"{pct(share, digits=0)} you set, give or take {points}."
+                if res.get("international_share_set", True) else
+                f"The plan keeps this share within {points} of today's share. To choose the "
+                f"share yourself, set \"target_international_share_of_stocks\" in the settings "
+                f"of your household file.")
+        now = (f"{pct(intl['before'])} of your stocks now, {pct(intl['after'])} after the "
+               f"trades" if intl["before"] is not None else
+               f"{pct(intl['after'])} of your stocks after the trades")
+        push(f"- **International stocks:** {now}. {keep}"
+             + (" The plan goes outside this range because staying inside it would lower "
+                "the expected gain over 10 years by more than 25 cents for each dollar "
+                "outside it." if off else ""))
     eg = res.get("expected_gain")
     if eg:
-        tables = ((["Other loss limits"] if res.get("limit_table") else [])
-                  + [f"Other limits for {g['label']}" for g in groups
+        tables = ((["\"Other loss limits\""] if res.get("limit_table") else [])
+                  + [f"\"Other limits for {g['label']}\"" for g in groups
                      if res.get(_table_key(g))])
-        push(f"- **Expected gain a year on your money:** {money(eg['before'])} → "
-             f"{money(eg['after'])}, with ballpark returns, after the yearly tax on payouts. "
-             f"A lower loss limit lowers it"
-             + (f" (see {_and(tables)})" if tables else "") + ".")
-    push(f"- **Yearly tax on dividends and interest:** {money(b['yearly_tax'])} → "
-         f"{money(a['yearly_tax'])}.")
+        push(f"- **Expected gain:** {money(eg['before'])} a year now, {money(eg['after'])} "
+             f"after the trades. This is what your money is expected to earn in a year, after "
+             f"the yearly tax on dividends and interest, if stocks return "
+             f"{pct(s['expected_returns']['stocks'], digits=0)} a year and "
+             f"{_cash_earns(res)}. A lower loss limit gives a smaller expected gain"
+             + (f": see the table{'s' if len(tables) > 1 else ''} {_and(tables)}"
+                if tables else "") + ".")
+    push(f"- **Yearly tax on dividends and interest:** {money(b['yearly_tax'])} now, "
+         f"{money(a['yearly_tax'])} after the trades.")
     if a["companies"]:
         c0 = a["companies"][0]
         before_c = next((c for c in b["companies"] if c["company"] == c0["company"]), None)
-        was = f"{pct(before_c['share'])} → " if before_c else ""
-        push(f"- **Largest company:** {c0['company']}, {was}{pct(c0['share'])} of your money, "
-             f"counting funds.")
+        shares = (f"{pct(before_c['share'])} of your money now, {pct(c0['share'])} after the "
+                  f"trades" if before_c else
+                  f"{pct(c0['share'])} of your money after the trades")
+        push(f"- **Largest company:** {c0['company']}, counting its shares inside your funds: "
+             f"{shares}.")
     # each limit in force: who, the limit, and what the plan aimed at
     lims = ([("all your accounts together", limit, res["limit_used"])] if whole else [])
     lims += [(g["label"], g["limit"], g["limit_used"]) for g in groups
@@ -189,10 +214,12 @@ def markdown(res: dict[str, Any]) -> str:
     if any(tights) or res.get("fell_back"):
         push(f"- **{_aimed(lims, tights)}** {_tightened(res)}")
     for m in res.get("menu_missing", []):
-        push(f"- **{m['account']} has no funds_available_to_buy in the household file**, "
-             f"so it may only buy the funds it holds ({', '.join(m['funds']) or 'none'}). "
-             f"List every fund it offers (\"funds_available_to_buy\": [\"...\"]) to let the "
-             f"planner choose among them.")
+        head = (f"{m['account']} can only buy the funds it holds now ({_and(m['funds'])})"
+                if m["funds"] else f"{m['account']} can't buy any fund")
+        push(f"- **{head}**, because "
+             f"your household file doesn't list the funds it offers. To let the planner "
+             f"choose among them, list them in that account as \"funds_available_to_buy\": "
+             f"[\"...\", \"...\"].")
     push("")
 
     # ---- trades ------------------------------------------------------------
@@ -207,11 +234,12 @@ def markdown(res: dict[str, Any]) -> str:
                     and t["symbol"] in CASH_SYMBOLS and t["action"] == "sell")
         if not ts:
             continue
-        push(f"### {acc['account']}: {TYPE_LABEL.get(acc['type'], acc['type'])}")
+        push(f"### {acc['account']}, {ACCOUNT_KIND.get(acc['type'], acc['type'])}")
         push("")
         taxable = acc["type"] == "taxable"
         if taxable:
-            push("| Trade | Holding | Purchase | Shares | Amount | Gain or loss | Tax | Why |")
+            push("| Trade | Holding | Bought on | Shares | Amount | Gain or loss | Tax due | "
+                 "Why |")
             push("|---|---|---|---:|---:|---:|---:|---|")
         else:
             push("| Trade | Holding | Shares | Amount | Why |")
@@ -227,9 +255,11 @@ def markdown(res: dict[str, Any]) -> str:
                      f"{t['reason']} |")
         if taxable and floored and any(t["tax"] for t in ts if t["action"] == "sell"):
             push("")
-            push(f"The tax column shows each sale on its own. Together the sales come to "
-                 f"{money(res['tax_now'])} this year, because a net loss can reduce other "
-                 f"income by at most $3,000 a year (see Tax below).")
+            together = (f"cost {money(res['tax_now'])} of tax" if res["tax_now"] >= 0 else
+                        f"save {money(-res['tax_now'])} of tax")
+            push(f"The tax column shows each sale on its own. Together, the sales {together} "
+                 f"this year, because a net loss can lower your other income by at most "
+                 f"$3,000 a year (see \"Tax\" below).")
         if spent >= 0.5:
             push("")
             push(f"The purchases also use the {money(spent)} of cash already in this account.")
@@ -261,7 +291,7 @@ def markdown(res: dict[str, Any]) -> str:
                 f"so a sale worth less than {floor} can still be made." if instead else ""))
         push("")
         push(f"| Account | Holding | Sold | Tax due now | Worth over "
-             f"{res['horizon_years']} years |" + (" If kept, the plan sells instead |"
+             f"{res['horizon_years']} years |" + (" If you keep it, the plan sells instead |"
                                                     if instead else ""))
         push("|---|---|---:|---:|---:|" + ("---|" if instead else ""))
         for v in values:
@@ -270,10 +300,11 @@ def markdown(res: dict[str, Any]) -> str:
             tax = money(v["tax"]) if v.get("taxable", True) else "—"
             worth = money(v["worth"]) if v["worth"] is not None else ""
             if v["needed_for"]:
-                needed = f"needed for {v['needed_for'].replace('the ', 'your ', 1)}"
-                worth = f"{worth}; {needed}" if worth else needed
+                needed = _needed_text(v["needed_for"], res)
+                worth = (f"{worth}. {needed[0].upper()}{needed[1:]}." if worth
+                         else f"Not worked out: {needed}.")
             elif v.get("unsolved"):
-                worth = "unknown: the solver couldn't finish the plan that keeps it"
+                worth = "Unknown: the solver couldn't finish the plan that keeps this holding."
             line = f"| {v['account']} | {sym} | {money(v['sold'])} | {tax} | {worth} |"
             if instead:
                 others = [] if v["needed_for"] else v.get("instead") or []
@@ -283,9 +314,9 @@ def markdown(res: dict[str, Any]) -> str:
         push("")
 
     # ---- accounts before and after -----------------------------------------
-    push("## Each account before and after")
+    push("## Each account before and after the trades")
     push("")
-    push("| Account | Holding | Before | After | Change |")
+    push("| Account | Holding | Before the trades | After the trades | Change |")
     push("|---|---|---:|---:|---:|")
     for acc in res["accounts"]:
         for i, h in enumerate(acc["holdings"]):
@@ -303,16 +334,21 @@ def markdown(res: dict[str, Any]) -> str:
     if sells:
         gains = sum(t["gain"] for t in sells if t["gain"] > 0)
         losses = -sum(t["gain"] for t in sells if t["gain"] < 0)
-        push(f"- **Sold in taxable accounts:** gains {money(gains)}, losses {money(losses)}, "
-             f"net {money(res['net_gain'])}.")
-        push(f"- **Tax due now: {money(res['tax_now'])}.**" + _tax_detail(res, s))
+        net = res["net_gain"]
+        push(f"- **Sales in taxable accounts:** {money(gains)} of gains and {money(losses)} "
+             f"of losses, so a net {'gain' if net >= 0 else 'loss'} of {money(abs(net))}.")
+        head = (f"Tax saved now: {money(-res['tax_now'])}" if res["tax_now"] <= -0.5
+                else f"Tax due now: {money(res['tax_now'])}")
+        push(f"- **{head}.**" + _tax_detail(res, s))
         if res["loss_carried_forward"] > 0:
-            push(f"- **Loss carried forward: {money(res['loss_carried_forward'])}.** It lowers "
-                 f"the tax on gains in later years.")
+            push(f"- **Loss carried forward to later years: "
+                 f"{money(res['loss_carried_forward'])}.** It lowers the tax on gains in "
+                 f"those years.")
     else:
-        push("- **No taxable purchases are sold**, so no tax is due now.")
-    push(f"- **Yearly tax on dividends and interest:** {money(b['yearly_tax'])} before, "
-         f"{money(a['yearly_tax'])} after.")
+        push("- **No sale in your taxable accounts has a gain or a loss**, so no tax is due "
+             "now.")
+    push(f"- **Yearly tax on dividends and interest:** {money(b['yearly_tax'])} now, "
+         f"{money(a['yearly_tax'])} after the trades.")
     push("")
 
     # ---- losses and mix ----------------------------------------------------
@@ -323,24 +359,31 @@ def markdown(res: dict[str, Any]) -> str:
          "year in which a holding has no price data, a similar fund stands in for it. These "
          "are the same numbers as in the report of the `check` command.")
     push("")
-    push("| Year | Before | After |" + (" Within the limit? |" if whole else ""))
+    push("| Year | Before the trades | After the trades |"
+         + (f" Within your {_lim(limit)} limit? |" if whole else ""))
     push("|---|---:|---:|" + ("---|" if whole else ""))
     for yb_, ya in zip(b["years"], a["years"]):
         push(_year_row(yb_, ya, limit))
     push("")
+    if whole and not all(y["judged"] for y in a["years"]):
+        push("A dash means that price data covers less than 90% of your money in that year, "
+             "so that year isn't checked against the limit.")
+        push("")
     if groups:
         _push_groups(push, res, groups)
     rows = res.get("limit_table") or []
     if rows:
         push("## Other loss limits")
         push("")
-        push("The loss limit is your choice: a lower limit means a smaller loss in a year "
-             "like 2008 and a smaller expected gain in ordinary years. The same rules, "
-             "solved again at each limit:")
+        push("Each row is the plan worked out again with a different limit for all your "
+             "accounts together; everything else stays the same. A lower limit means a "
+             "smaller loss in a year like 2008, and a smaller expected gain in ordinary "
+             "years.")
         push("")
         with_g = [g for g in groups if g["limit"] is not None]
-        push("| Loss limit | Your money in stocks | Worst past year | Loss in that year | "
-             + "".join(f"{g['label']}: worst year | " for g in with_g)
+        push("| Limit for all your accounts | Your money in stocks | Your worst past year | "
+             "Your loss in that year | "
+             + "".join(f"Worst past year for {g['label']} | " for g in with_g)
              + "Expected gain a year | Tax due now |")
         push("|---|---:|---:|---:|" + "---:|" * len(with_g) + "---:|---:|")
         for x in rows:
@@ -358,19 +401,19 @@ def markdown(res: dict[str, Any]) -> str:
         push("")
         note = _rows_note(res.get("limit_margin", 0), rows)
         for g in with_g:
-            sv = "s" if len(g["accounts"]) == 1 else ""
-            note += (f" {g['label']} keep{sv} {_own(g)} limit of "
-                     f"{_lim(g['limit'])} in every row." if g["set"] else
-                     f" {g['label']} follow{sv} each row's limit, as {_own(g)} limit "
-                     f"follows yours.")
-        push(note + " The dollar loss is on your money as it is today.")
+            note += (f" {g['label']} keep{'s' if len(g['accounts']) == 1 else ''} "
+                     f"{_own(g)} limit of {_lim(g['limit'])} in every row." if g["set"] else
+                     f" The limit for {g['label']} is the row's limit in every row, because "
+                     f"it follows the limit for all your accounts together.")
+        push(note + " The loss in dollars is that year's return applied to what your money "
+                    "is worth today.")
         push("")
     for g in groups:
         if res.get(_table_key(g)):
             _push_group_table(push, res, g)
-    push("## Mix of your money, before and after")
+    push("## Mix of your money, before and after the trades")
     push("")
-    push("| Asset class | Before | After |")
+    push("| Kind of investment | Before the trades | After the trades |")
     push("|---|---:|---:|")
     mix_before = {r["group"]: r for r in b["mix"]["rows"]}
     mix_after = {r["group"]: r for r in a["mix"]["rows"]}
@@ -379,7 +422,7 @@ def markdown(res: dict[str, Any]) -> str:
         label = (rb or ra)["label"]
         push(f"| {label} | {pct(rb['your_share'] if rb else 0.0)} | "
              f"{pct(ra['your_share'] if ra else 0.0)} |")
-    push(f"| Stocks, total | {pct(b['mix']['stocks']['your_share'])} | "
+    push(f"| All stocks | {pct(b['mix']['stocks']['your_share'])} | "
          f"{pct(a['mix']['stocks']['your_share'])} |")
     push("")
 
@@ -387,24 +430,26 @@ def markdown(res: dict[str, Any]) -> str:
     push("## Wash-sale calendar")
     push("")
     if res["wash_sales"]:
-        push("A loss doesn't count if the same holding is bought in any of your accounts within "
-             "30 days before or after the sale. Funds in one near-copy group of the fund list "
-             "count as the same holding.")
+        push("You can't deduct a loss if you buy the same holding in any of your accounts "
+             "within 30 days before or after the sale (a wash sale). The planner also counts "
+             "funds that its fund list marks as near-copies of each other as the same "
+             "holding.")
         push("")
         for w in res["wash_sales"]:
-            push(f"- **{', '.join(w['sold'])}, sold at a {money(w['loss'])} loss:** don't buy "
+            push(f"- **{_and(w['sold'])}, sold at a loss of {money(w['loss'])}:** don't buy "
                  f"{_list(w['dont_buy'])} in any account until {w['until']}.")
             if w["near_copies"]:
-                push(f"  - The fund list counts {len(w['near_copies'])} more funds as near-copies "
-                     f"of these; don't buy them either: {', '.join(w['near_copies'])}.")
+                push(f"  - Don't buy these {len(w['near_copies'])} funds either, which the "
+                     f"fund list counts as near-copies: {', '.join(w['near_copies'])}.")
             for x in w["automatic"]:
-                push(f"  - Pause until then, or part of the loss won't count: {x}.")
+                push(f"  - Pause this automatic purchase until then, or part of the loss won't "
+                     f"count: {x}.")
             for x in w["check"]:
-                push(f"  - **Check {x} before buying it**, in this plan or with new "
-                     f"contributions: it holds the same kind of investment. If it is another "
-                     f"share class of the same fund, or follows the same index, the IRS may "
-                     f"count it as the same holding and the loss won't count. The planner "
-                     f"can't tell these apart yet.")
+                push(f"  - **Check {x} before you buy it**, in the trades above or with new "
+                     f"contributions: it is in the same Morningstar category as the fund "
+                     f"sold. If it is another share class of the same fund, or follows the "
+                     f"same index, the IRS may count it as the same holding, and you can't "
+                     f"deduct the loss. The planner can't tell these cases apart yet.")
     else:
         push("_No holding is sold at a loss._")
     push("")
@@ -414,18 +459,26 @@ def markdown(res: dict[str, Any]) -> str:
         push("## New money")
         push("")
         for c in res["contributions"]:
-            split = ", ".join(f"{money(v)} to {k}" for k, v in c["split"].items())
+            added = f"the {money(c['amount'])} you add each {c['every']}"
+            put = (f"put all of {added} into {next(iter(c['split']))}"
+                   if len(c["split"]) == 1 else
+                   f"of {added}, put " + _and([f"{money(v)} into {k}"
+                                               for k, v in c["split"].items()]))
             same = list(c["split"]) == [c["now"]]
-            push(f"- **{c['account']}:** each {money(c['amount'])} a {c['every']}: {split}"
-                 + (" (as now)." if same else f" (now it goes to {c['now']})."))
+            push(f"- **{c['account']}:** {put}. "
+                 + ("That is where it goes now." if same else
+                    f"Now it all goes into {c['now']}."))
         push("")
 
     # ---- alternatives ------------------------------------------------------
     if res["alternatives"]:
-        push("## Tax limits side by side")
+        push("## Other limits on the tax due now")
         push("")
-        push("| Tax limit | Tax due now | Worst year | Within the limit? | Stocks | "
-             "Taxable stocks sold |")
+        push("Each row is the plan worked out again with a different limit on the tax due "
+             "now; everything else stays the same.")
+        push("")
+        push("| Limit on the tax due now | Tax due now | Worst past year | Within your loss "
+             "limits? | Your money in stocks | Stocks sold in taxable accounts |")
         push("|---|---:|---:|---|---:|---:|")
         for x in res["alternatives"]:
             lim = "none" if x["tax_budget"] is None else money(x["tax_budget"])
@@ -437,12 +490,14 @@ def markdown(res: dict[str, Any]) -> str:
 
     push("## If stocks return 5% or 9% a year instead of 7%")
     push("")
-    push("The same rules, solved again with only the stock return changed (before rounding):")
+    push("Each row is the plan worked out again with a different stock return; everything "
+         "else stays the same. The row marked \"(yours)\" is the plan in this report; the "
+         "other rows are not rounded to whole shares.")
     push("")
-    push("| Stocks return | Your money in stocks | Tax due now | Taxable stocks sold | "
-         "Yearly tax after |")
+    push("| Stocks return a year | Your money in stocks | Tax due now | Stocks sold in "
+         "taxable accounts | Yearly tax on dividends and interest |")
     push("|---:|---:|---:|---:|---:|")
-    push(f"| {pct(s['expected_returns']['stocks'], digits=0)} (this plan) | "
+    push(f"| {pct(s['expected_returns']['stocks'], digits=0)} (yours) | "
          f"{pct(a['mix']['stocks']['your_share'])} | {money(res['tax_now'])} | "
          f"{money(res['taxable_stocks_sold'])} | {money(a['yearly_tax'])} |")
     for x in res["sensitivity"]:
@@ -458,7 +513,7 @@ def markdown(res: dict[str, Any]) -> str:
         push("## Not traded")
         push("")
         for x in res["left_as_is"]:
-            push(f"- {x['account']} {x['symbol']}: {x['why']}.")
+            push(f"- **{x['account']} {x['symbol']}:** {x['why']}")
         push("")
 
     L.extend(fund_yield_lines(res.get("fund_yields") or [], res.get("treasury") or {}))
@@ -466,72 +521,90 @@ def markdown(res: dict[str, Any]) -> str:
     # ---- how --------------------------------------------------------------
     push("## How it was worked out")
     push("")
-    push(f"- **Goal:** the most expected growth of your money over "
-         f"{res['horizon_years']} years, after the yearly tax on payouts in taxable accounts, "
-         f"minus the tax on sales, minus {pct(res['trade_cost'])} of each dollar traded. "
-         f"Ballpark returns: stocks {pct(s['expected_returns']['stocks'])}; "
-         f"{returns_text(res)}.")
-    split = res.get("international_share")
-    whose = ("the share you set" if res.get("international_share_set", True)
-             else "today's share")
+    n_years = res["horizon_years"]
+    yields = ("what their bonds yield today (see \"What cash and bond funds earn\")"
+              if (res.get("treasury") or {}).get("used") else
+              "what they paid out over the past year")
+    push(f"- **Goal:** the planner looks for the plan that is expected to leave you with the "
+         f"most money after {n_years} years. It counts the yearly tax on dividends and "
+         f"interest in taxable accounts, the tax on sales, and a cost of "
+         f"{pct(res['trade_cost'])} of each dollar traded. It expects stocks to return "
+         f"{pct(s['expected_returns']['stocks'])} in an average year, and cash and bond funds "
+         f"to earn {yields}.")
+    push("- **Rules the plan follows:**")
+    push("  - Money doesn't move between accounts: each account's total stays the same.")
+    push("  - No single company's stock is bought.")
+    push("  - The amounts listed under \"holdings_to_keep\" stay as they are.")
     limited = [g for g in groups if g["limit"] is not None]
-    within = ([f"for the household ({_lim(limit)})"] if whole else []) + [
-        f"for {g['label']} on {_own(g)} ({_lim(g['limit'])})" for g in limited]
-    push("- **Rules:** each account's total stays the same; no individual stocks are "
-         "bought; the amounts in holdings_to_keep stay; each year's loss stays within "
-         + ("the limit" if len(within) == 1 and whole else
-            "its limit: " + _and(within) if within else "no limit")
-         + (f" ({_and(free)}: no limit)" if free and within else "")
-         + (f"; international stocks stay within {res['split_band'] * 100:.0f} points of "
-            f"{whose}, "
-            f"{pct(split, digits=0 if res.get('international_share_set', True) else 1)} of "
-            f"your stocks (every stock fund is assumed "
-            f"to return the same, so without this rule three past years would pick the "
-            f"mix; the rule gives way only where meeting it would cost more than 25 cents "
-            f"per dollar moved)" if split is not None else "")
-         + (f"; no company above {pct(res['company_cap'])} of your money"
-            if res["company_cap"] is not None else "")
-         + (f"; tax due now at most {money(res['tax_budget'])}"
-            if res["tax_budget"] is not None else "")
-         + "; a holding sold at a loss isn't bought in any account.")
-    push("- **Funds it may buy:** in an account with funds_available_to_buy, those funds; in "
-         "a 401(k), 403(b) or 457 without them, only the funds it holds. Any other account buys, "
-         "for each kind of holding, the largest fund it holds in the same Morningstar "
-         "category as the fund list's core choice (SPYM for US stocks, IDEV international, "
-         "IEMG emerging markets, AGG bonds, SGOV cash), or else the core choice itself. A "
-         "fund of another category, such as an option-income fund like JEPI, is kept or "
-         "sold but not bought. " + ("Not held now, but allowed: " + "; ".join(
-             f"{acc} {sym}" for acc, sym in res["candidates"]) + "."
-             if res["candidates"] else ""))
+    within = ([f"{_lim(limit)} for all your accounts together"] if whole else []) + [
+        f"{_lim(g['limit'])} for {g['label']}" for g in limited]
+    if within:
+        push(f"  - In each past bad year, the loss stays within your "
+             f"limit{'s' if len(within) > 1 else ''}: {_and_comma(within)}."
+             + (f" {_and(free)} {'has' if len(free) == 1 else 'have'} no limit." if free
+                else ""))
+    split = res.get("international_share")
+    if split is not None:
+        points = f"{res['split_band'] * 100:.0f} percentage points"
+        whose = (f"the share you set, {pct(split, digits=0)} of your stocks"
+                 if res.get("international_share_set", True) else
+                 f"today's share, {pct(split)} of your stocks")
+        push(f"  - International stocks stay within {points} of {whose}. The planner expects "
+             f"every stock fund to return the same, so without this rule the mix would be "
+             f"decided only by how the funds did in the past bad years above. The rule gives "
+             f"way where keeping it would lower the expected gain over {n_years} years by "
+             f"more than 25 cents for each dollar outside the range.")
+    if res["company_cap"] is not None:
+        push(f"  - No company is more than {pct(res['company_cap'])} of your money, counting "
+             f"its shares inside your funds.")
+    if res["tax_budget"] is not None:
+        push(f"  - The tax due now is at most {money(res['tax_budget'])}.")
+    push("  - A holding sold at a loss isn't bought in any account.")
+    push("- **Funds the plan may buy:** an account that lists \"funds_available_to_buy\" buys "
+         "only those funds. A 401(k), 403(b) or 457 account that doesn't list them buys only "
+         "the funds it already holds. Any other account buys one fund for each kind of "
+         "investment: the largest fund it holds in the same Morningstar category as the fund "
+         "list's main choice for that kind, or else the main choice itself. The main choices "
+         "are SPYM for US stocks, IDEV for international stocks, IEMG for emerging markets, "
+         "AGG for bonds and SGOV for cash. A fund in another category, such as an "
+         "option-income fund like JEPI, can be kept or sold, but not bought.")
+    if res["candidates"]:
+        by_acc: dict[str, list[str]] = {}
+        for acc, sym in res["candidates"]:
+            by_acc.setdefault(acc, []).append(sym)
+        push("  - Funds the plan may buy that you don't hold now: "
+             + "; ".join(f"{acc}: {_and(syms)}" for acc, syms in by_acc.items()) + ".")
     if res.get("min_sale_value"):
-        push(f"- **Sales:** a sale has to be worth at least {money(res['min_sale_value'])} "
-             f"over {res['horizon_years']} years, after its tax, or the holding stays as it "
-             f"is. This includes moving cash. The loss limits and the company cap come first: "
-             f"a sale they need is made even if it is worth less. Each holding sold counts "
-             f"as {money(res['min_sale_value'])} against a plan, so between two plans the "
-             f"one with fewer sales wins unless the other is worth "
-             f"{money(res['min_sale_value'])} more for each extra sale.")
-    push("- **Smallest trade:** a purchase is at least $1,000 before rounding down to whole "
-         "shares. A sale is at least $1,000, or 1% of the account if that is less, unless "
-         "it sells a whole holding or purchase. ETFs are rounded down to whole shares when "
-         "bought; mutual and money-market funds trade in dollars.")
-    push("- **Losses:** a net loss saves tax on at most $3,000 of income this year; the "
-         "rest carries forward. The goal counts the whole loss, because what carries "
-         "forward lowers the tax on later gains.")
-    push("- **Wash sales:** checked for the same ticker, the same company, and funds in one "
-         "near-copy group of the fund list. A fund bought in the same Morningstar category "
-         "as one sold at a loss (such as VBTLX after BND) is flagged for you to check: "
-         "share classes of one fund, and funds that follow the same index, are not matched "
-         "yet.")
-    checked = ((["for the household"] if whole else [])
-               + [f"for {g['label']} on {_own(g)}" for g in limited])
-    push("- **Checks after solving:** the planned holdings are measured again with the "
-         "yearly losses above and with what-if's daily data"
-         + (f", {_and(checked)}" if len(checked) > 1 or not whole else "")
-         + ". If either breaks a limit, the planner aims that limit lower by what was "
-           "missed, plus 0.1 point, and solves again.")
-    push("- **Solver:** scipy's HiGHS, mixed-integer linear program; it finds the best "
-         "plan for this goal and these rules exactly.")
+        v = money(res["min_sale_value"])
+        push(f"- **Sales:** a holding is sold only if the sale leaves you at least {v} more "
+             f"after {n_years} years, counting its tax. This includes moving cash. The loss "
+             f"limits come first, and so does a limit on any one company if you set one: a "
+             f"sale they need is made even if it is worth less. To do this, the planner "
+             f"counts each holding sold as {v} against a plan, so of two plans, the one with "
+             f"fewer sales is chosen unless the other is worth {v} more for each extra sale.")
+    push("- **Smallest trade:** each purchase is at least $1,000 before it is rounded down to "
+         "whole shares. Each sale is at least $1,000, or 1% of the account if that is less, "
+         "unless it sells all of a holding or all of one purchase. ETFs are bought in whole "
+         "shares, rounded down; mutual funds and money-market funds are bought in dollars.")
+    push("- **Losses:** a net loss lowers this year's taxable income by at most $3,000; the "
+         "rest carries forward to later years. The planner counts the whole loss, because "
+         "the part that carries forward lowers the tax on later gains.")
+    push("- **Wash sales:** the planner checks for purchases of the same ticker, of the same "
+         "company, and of funds that its fund list marks as near-copies of each other. If a "
+         "fund bought is in the same Morningstar category as one sold at a loss (such as "
+         "VBTLX after BND), the report asks you to check it, because the planner can't yet "
+         "tell whether two funds are share classes of one fund or follow the same index.")
+    checked = ((["for all your accounts together"] if whole else [])
+               + [f"for {g['label']}" for g in limited])
+    push("- **Checks after solving:** after rounding to whole shares, the planner measures "
+         "the plan again, with the calendar-year returns above and with daily prices (the "
+         "what-if check)"
+         + (f", {_and_comma(checked)}" if checked else "")
+         + ". If the calendar-year check finds a loss past a limit, the planner aims 0.1 "
+           "percentage point lower; if the daily check does, it aims lower by how far the loss "
+           "went past the limit, plus 0.1 point. Then it solves again.")
+    push("- **Solver:** HiGHS, a solver for mixed-integer linear programs (from scipy). It "
+         "finds the best plan for this goal under these rules.")
     push("")
     return "\n".join(L)
 
@@ -586,20 +659,56 @@ def _why_cash(res: dict[str, Any]) -> str:
     return text
 
 
+def _needed_text(needed: str, res: dict[str, Any]) -> str:
+    """'the sale is needed to keep Brokerage within its 2% limit': why a sale is made
+    even though it is worth less than the smallest sale (``needed`` is the planner's
+    sale_values "needed_for")."""
+    limit = res["limit"]
+    if needed == "the loss limit":
+        return ("the sale is needed to keep all your accounts together within your "
+                f"{_lim(limit)} loss limit" if limit is not None else
+                "the sale is needed for your loss limit")
+    for g in _groups(res):
+        if needed == f"the limit for {g['label']}" and g["limit"] is not None:
+            their = "its" if len(g["accounts"]) == 1 else "their"
+            return (f"the sale is needed to keep {g['label']} within {their} "
+                    f"{_lim(g['limit'])} limit")
+    return {"the international share": "the sale is needed to keep international stocks "
+                                       "near their share of your stocks",
+            "the company cap": "the sale is needed for your limit on any one company",
+            "the tax budget": "the sale is needed for your limit on the tax due now",
+            "the company cap and the tax budget": "the sale is needed for your limits on "
+                                                  "any one company and on the tax due now",
+            }.get(needed, f"the sale is needed for {needed}")
+
+
+def _cash_earns(res: dict[str, Any]) -> str:
+    """What cash and bond funds are expected to earn, in words."""
+    if (res.get("treasury") or {}).get("used"):
+        return "cash and bond funds earn today's yields"
+    return "cash and bond funds earn what they paid out over the past year"
+
+
 def _tax_note(res: dict[str, Any]) -> str:
-    if res["tax_now"] < 0:
-        return " (a saving: the losses sold are larger than the gains)"
-    return ""
+    """The end of the summary's line on the trades: the tax they cost now."""
+    tax = res["tax_now"]
+    if tax <= -0.5:
+        return (f"which save {money(-tax)} of tax this year, because the losses sold are "
+                f"larger than the gains.")
+    if tax < 0.5:
+        return "with no tax due now."
+    return f"with {money(tax)} of tax due now."
 
 
 def _tax_detail(res: dict[str, Any], s: dict[str, Any]) -> str:
     p = res["tax_now_parts"]
     if res["tax_now"] < 0 and res["loss_carried_forward"] > 0:
-        return (" The net loss reduces this year's other income by $3,000, which saves "
-                f"{money(-res['tax_now'])} (your income tax rate, "
-                f"{pct(-res['tax_now'] / 3000, digits=0)}).")
+        return (" The net loss lowers this year's other taxable income by $3,000, which "
+                f"saves {money(-res['tax_now'])} at your income tax rate of "
+                f"{pct(-res['tax_now'] / 3000, digits=0)}.")
     if p["losses"] < 0 and p["gains"] > 0:
-        return f" Tax on the gains {money(p['gains'])}, less {money(-p['losses'])} saved by the losses."
+        return (f" The tax on the gains is {money(p['gains'])}, less {money(-p['losses'])} "
+                f"saved by the losses.")
     return ""
 
 
@@ -718,8 +827,9 @@ def _push_groups(push, res: dict[str, Any], groups: list[dict[str, Any]]) -> Non
                                 for _, g in cols))
     push("")
     if rest:
-        push(f"Your other accounts: {', '.join(rest['accounts'])}. Traditional accounts "
-             f"count after the withdrawal tax, as everywhere in this report.")
+        push(f"Your other accounts are {_and(rest['accounts'])}. Money in traditional "
+             f"accounts is counted after the tax due when you withdraw it, as everywhere in "
+             f"this report.")
         push("")
 
 
@@ -839,11 +949,12 @@ def _column_notes(cols: list[dict[str, Any]], sim: dict[str, Any]) -> list[str]:
                        f"planner uses it: as the average single year. A typical {n} years "
                        f"then grows only {pct(c['middle'])} a year.")
         elif c["kind"] == "history":
-            out.append(f"**{c['label']}:** the S&P 500's years as they were. Over the whole "
-                       f"of {h['first']}-{h['last']} they grew {pct(h['stocks_compound'])} a "
-                       f"year; a typical {n} years grows a little faster, "
-                       f"{pct(c['middle'])} a year, because the worst decades fell further "
-                       f"below the typical one than the best rose above it.")
+            out.append(f"**{c['label']}:** the S&P 500's real years, as they were. Over the "
+                       f"whole of {h['first']}-{h['last']}, they grew "
+                       f"{pct(h['stocks_compound'])} a year. A typical {n} years grows a little "
+                       f"faster, {pct(c['middle'])} a year, because the worst {n}-year "
+                       f"stretches fall further below the typical one than the best rise "
+                       f"above it.")
         elif c["kind"] == "range":
             out.append(f"**{c['label']}:** each path gets its own rate, picked at random in "
                        f"this range, every rate equally likely. Each rate is the yearly "
@@ -994,57 +1105,72 @@ def _push_simulation(push, res: dict[str, Any]) -> None:
         for row in t["rows"]:
             push(f"| {lim(row)} | " + " | ".join(cells(row, "bills", 10)) + " |")
         push("")
-    push("How the paths were made, and what they leave out:")
+    push("### How the paths were made, and what they leave out")
     push("")
-    push(f"- **Paths:** runs of consecutive years from {h['first']}-{h['last']}, averaging "
-         f"{sim['mean_run']} years, so stretches like 1929-1932 and 2000-2002 stay together. "
-         f"Every year is equally likely to be drawn, and every row uses the same paths. "
-         f"Yearly returns of the S&P 500 with dividends, 3-month T-bills, 10-year Treasury "
-         f"bonds and Baa corporate bonds are from Aswath Damodaran's table at NYU Stern.")
-    push("- **Stocks:** every holding that isn't cash or bonds follows the S&P 500, "
+    push(f"- **How a path is made:** each simulated {n}-year path is put together from runs "
+         f"of consecutive real years from {h['first']}-{h['last']}, {sim['mean_run']} years "
+         f"long on average, so that bad stretches such as 1929-1932 and 2000-2002 stay "
+         f"together. Every past year is equally likely to be picked, and every row uses the "
+         f"same {paths} paths. The yearly returns of the S&P 500 (with dividends), 3-month "
+         f"Treasury bills, 10-year Treasury bonds and Baa corporate bonds come from Aswath "
+         f"Damodaran's table at NYU Stern.")
+    push("- **Stocks:** every holding that isn't cash or bonds is treated as the S&P 500, "
          "including international, sector, real-estate, commodity and option-income funds. "
-         "Each column multiplies every year's growth by one number, so good and bad years "
-         "keep their pattern and only the level moves.")
+         "For each column, every year's growth is multiplied by the same number, chosen to "
+         "give that column's rate. So every column has the same good and bad years; in a "
+         "column with a higher rate, each year is a little better.")
     singles, short = sim.get("single_stocks") or [], sim.get("single_stocks_as_index") or []
     parts = []
     if singles:
-        names = _and([f"{x['symbol']} ({x['first']}-{x['last']})" for x in singles])
         one = len(singles) == 1
-        parts.append(f"{names} follow{'s' if one else ''} the S&P 500 plus "
-                     f"{'its' if one else 'their'} own swings: each year one of "
-                     f"{'its' if one else 'their'} past yearly gaps to SPY, with the past "
-                     f"lead removed so that {'its' if one else 'each one'}'s average year is "
-                     f"the S&P 500's. Those swings lower the middle result.")
+        it, its = ("it", "its") if one else ("they", "their")
+        whose = "its" if one else "each one's"
+        spans = {(x["first"], x["last"]) for x in singles}
+        years = (f"{singles[0]['first']}-{singles[0]['last']}" if len(spans) == 1 else
+                 _and([f"{x['symbol']} {x['first']}-{x['last']}" for x in singles]))
+        parts.append(f"{_and([x['symbol'] for x in singles])} "
+                     f"{'does' if one else 'do'} as much better or worse than the S&P 500 "
+                     f"each year as {it} did against SPY in one of {its} past years "
+                     f"({years}), picked at random. {its.title()} past lead over SPY is taken "
+                     f"out, so that {whose} average year equals the S&P 500's. These ups and "
+                     f"downs of {its} own lower the middle result (see \"The stock returns "
+                     f"tried\").")
     if short:
         one = len(short) == 1
-        parts.append(f"{_and(short)} {'has' if one else 'have'} under 5 years of prices, so "
-                     f"{'it follows' if one else 'they follow'} the S&P 500.")
+        parts.append(f"{_and(short)} {'has' if one else 'have'} less than 5 years of prices, "
+                     f"so {'it is' if one else 'they are'} treated as the S&P 500.")
     if parts:
         push("- **Single companies:** " + " ".join(parts))
     b = sim["bonds"]
     mix = b["mix"]
-    push(f"- **Bonds:** a mix fitted to AGG ({mix['treasury']:.2f} of the 10-year Treasury, "
-         f"{mix['baa']:.2f} of Baa corporate bonds, {mix['bills']:.2f} of T-bills)"
-         + (f", and AGG's own returns for {b['own_years'][0]}-{b['own_years'][1]}"
-            if b.get("own_years") else "")
-         + "; moved so they average each bond fund's yield today.")
-    push("- **Cash:** each cash holding earns what it pays today, or, in the last table "
-         "of each group, the T-bill rate of the year drawn, in proportion to what it pays "
-         "today.")
-    push(f"- **Taxes:** as in the rest of this plan, the yearly tax on interest and "
-         f"dividends in taxable accounts; tax on gains not yet sold isn't subtracted. Each "
-         f"row starts after its trades, less the tax due now and {pct(res['trade_cost'])} "
-         f"of what it trades. No money is added or taken out.")
+    own = b.get("own_years")
+    push("- **Bonds:** "
+         + (f"bond funds get AGG's own yearly returns for {own[0]}-{own[1]}. For earlier "
+            f"years, they get " if own else "bond funds get ")
+         + f"the returns of a mix chosen to match AGG's past returns as closely as possible: "
+           f"{mix['treasury']:.0%} 10-year Treasury bonds, {mix['baa']:.0%} Baa corporate "
+           f"bonds and {mix['bills']:.0%} Treasury bills. Each bond fund's returns are then "
+           f"shifted so that they average what the fund yields today.")
+    push(f"- **Cash:** each cash holding earns what it pays today. In the last table for each "
+         f"group of accounts, cash earns today's rate in the first year and, after that, the "
+         f"Treasury bill rate of each past year picked for the path; a holding that pays more "
+         f"or less than {pct(sim['cash_yield'], digits=2)} today earns more or less in the "
+         f"same proportion.")
+    push(f"- **Taxes and costs:** as in the rest of this report, the tax on dividends and "
+         f"interest in taxable accounts is paid every year, and the tax on gains that haven't "
+         f"been sold is not subtracted. Each row starts from its plan's holdings after the "
+         f"trades, less its tax due now and {pct(res['trade_cost'])} of the amount it "
+         f"trades. No money is added or taken out during the {n} years.")
     fl = sim["index_falls"]
-    push(f"- **Falls:** the paths fall further than real decades did. In 1 path in 10, the "
-         f"S&P 500 alone falls {_share(fl['paths_one_in_10'])} or more at some point within "
-         f"the 10 years; in 1 in 10 of the real 10-year stretches since {h['first']}, it fell "
-         f"{_share(fl['real_one_in_10'])} or more. A path can join bad years from different "
-         f"decades.")
-    push("- **Prices today:** stock returns don't depend on what stocks cost today; each "
-         "column's level holds for all 10 years.")
-    push("- To change the columns, set settings.stock_returns_to_simulate in the household "
-         "file (for example [\"history\", \"12%\"], or \"none\" to leave this section "
-         "out); `plan --no-simulation` leaves it out for one run.")
+    push(f"- **Drops:** the simulated paths drop further than real decades did. In 1 path in "
+         f"10, the S&P 500 itself drops {_share(fl['paths_one_in_10'])} or more at some point "
+         f"within the {n} years. Of the real {n}-year stretches since {h['first']}, 1 in 10 "
+         f"dropped {_share(fl['real_one_in_10'])} or more. The difference comes from paths "
+         f"that join bad years from different decades.")
+    push(f"- **Today's prices:** the simulation doesn't make stock returns depend on how "
+         f"expensive stocks are today. Each column's rate applies to all {n} years.")
+    push("- **To choose the columns,** set \"stock_returns_to_simulate\" in the settings of "
+         "your household file, for example [\"history\", \"12%\"], or \"none\" to leave this "
+         "section out. To leave it out for one run only, use `plan --no-simulation`.")
     push("")
 

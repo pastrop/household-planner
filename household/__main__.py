@@ -396,7 +396,7 @@ def _plan(args) -> int:
             limit = _ask_limit(hh, market, args.tax_budget,
                                ask_rows=args.limit_table is None, before=say_reading)
             if limit is None:
-                print("No loss limit given; nothing planned.", file=sys.stderr)
+                print("You gave no loss limit, so nothing was planned.", file=sys.stderr)
                 return 1
             s.limit, hh.limit_given = limit, True
         if args.retirement_limit is not None:
@@ -408,7 +408,7 @@ def _plan(args) -> int:
                                         ask_rows=args.retirement_table is None,
                                         before=say_reading)
             if ret is NO_ANSWER:
-                print("No limit given for your retirement accounts; nothing planned.",
+                print("You gave no limit for your retirement accounts, so nothing was planned.",
                       file=sys.stderr)
                 return 1
             s.retirement_limit = ret
@@ -418,14 +418,15 @@ def _plan(args) -> int:
             near = _ask_near_limit(hh, market, args.tax_budget,
                                    ask_rows=args.near_table is None, before=say_reading)
             if near is NO_ANSWER:
-                print("No limit given for your taxable accounts; nothing planned.",
+                print("You gave no limit for your taxable accounts, so nothing was planned.",
                       file=sys.stderr)
                 return 1
             s.near_term_limit = near
         if hh.limit_given:
-            print(f"Planning with {_limits_text(hh)}"
-                  + ("" if args.no_whatif else
-                     "; what-if's daily-data checks take a few seconds more") + " ...")
+            print(f"Planning with these loss limits: {_limits_text(hh)}.")
+            print("Working out the plan"
+                  + ("" if args.no_whatif else " and checking it with daily prices (what-if)")
+                  + " ...")
         res = make_plan(hh, market, tax_budget=args.tax_budget, with_whatif=not args.no_whatif,
                         with_simulation=not args.no_simulation)
     except (schema.InputError, PlanError) as exc:
@@ -435,56 +436,72 @@ def _plan(args) -> int:
     out_dir = args.out or os.path.dirname(os.path.abspath(args.path))
     md, js = write(res, out_dir, "household_plan", plan_report.markdown(res))
     b, a = res["before"], res["after"]
-    print(f"\n{len(plan_report.real_trades(res['trades']))} trades. Tax due now "
-          f"{money(res['tax_now'])}; yearly tax "
-          f"{money(b['yearly_tax'])} -> {money(a['yearly_tax'])}.")
-    for yb, ya in zip(b["years"], a["years"]):
-        print(f"  {ya['year']}: {pct(yb['your_money'], True)} -> {pct(ya['your_money'], True)}")
-    print(f"Your money in stocks {pct(b['mix']['stocks']['your_share'])} -> "
-          f"{pct(a['mix']['stocks']['your_share'])}"
-          + ("" if res["reachable"] else "; the limit can't be reached with these rules"))
+    n, tax = len(plan_report.real_trades(res["trades"])), res["tax_now"]
+    print(f"\nThe plan has {n} trade{'' if n == 1 else 's'}, "
+          + (f"with {money(tax)} of tax due now." if tax >= 0.5 else
+             f"which save {money(-tax)} of tax this year." if tax <= -0.5 else
+             "with no tax due now."))
+    print(f"Yearly tax on dividends and interest: {money(b['yearly_tax'])} now, "
+          f"{money(a['yearly_tax'])} after the trades.")
+    print(f"\nAll your money: {pct(b['mix']['stocks']['your_share'])} in stocks now, "
+          f"{pct(a['mix']['stocks']['your_share'])} after the trades."
+          + ("" if res["reachable"] else
+             " Your limit for all your accounts together can't be met with these rules."))
+    _print_years("Return of all your money in past bad years:", b["years"], a["years"])
     for g in (res.get("retirement"), res.get("near")):
         if not g:
             continue
         its = "its" if len(g["accounts"]) == 1 else "their"
         gb, ga = g["before"], g["after"]
-        print(f"{g['label']} on {its} own: "
-              + ", ".join(f"{ya['year']} {pct(yb['your_money'], True)} -> "
-                          f"{pct(ya['your_money'], True)}"
-                          for yb, ya in zip(gb["years"], ga["years"]))
-              + f"; in stocks {pct(gb['mix']['stocks']['your_share'])} -> "
-                f"{pct(ga['mix']['stocks']['your_share'])}"
-              + ("" if g["reachable"] else f"; {its} limit can't be reached with these rules"))
+        print(f"\n{g['label']}: {pct(gb['mix']['stocks']['your_share'])} of {its} money in "
+              f"stocks now, {pct(ga['mix']['stocks']['your_share'])} after the trades."
+              + ("" if g["reachable"] else
+                 f" {its.title()} limit can't be met with these rules."))
+        _print_years(f"Return of {its} money in past bad years:", gb["years"], ga["years"])
     free = res.get("no_limit_accounts") or []
     if free:
-        print(f"{names_text(free)} {'has' if len(free) == 1 else 'have'} no loss "
-              f"limit at all: no limit for all accounts together, and none of "
-              f"{'its' if len(free) == 1 else 'their'} own. The plan puts "
-              f"{'it' if len(free) == 1 else 'them'} where {'it is' if len(free) == 1 else 'they are'} "
+        one = len(free) == 1
+        print(f"\n{names_text(free)} {'has' if one else 'have'} no loss limit at all, neither "
+              f"for all your accounts together nor of {'its' if one else 'their'} own, so the "
+              f"plan puts {'it' if one else 'them'} where {'it is' if one else 'they are'} "
               f"expected to grow the most.")
     if res.get("simulation"):
-        print("The report's section \"Other limits over 10 years\" runs each table's limits "
-              "through simulated 10-year paths.")
+        print("\nThe report's section \"Other limits over 10 years\" shows how the plan at "
+              "each other limit might do over the next 10 years.")
     elif res.get("simulation_note"):
-        print(res["simulation_note"])
-    print(f"\nWrote {md}\n      {js}")
+        print("\n" + res["simulation_note"])
+    print(f"\nThe report is in:\n  {md}\n  {js}")
     return 0
 
 
+def _print_years(title: str, before: list[dict], after: list[dict]) -> None:
+    """A small table of each past bad year's return, before and after the trades."""
+    from .render import pct
+    print(title)
+    print(f"  {'':6}{'Before the trades':>19}{'After the trades':>19}")
+    for yb, ya in zip(before, after):
+        print(f"  {ya['year']:<6}{pct(yb['your_money'], True):>19}"
+              f"{pct(ya['your_money'], True):>19}")
+
+
 def _limits_text(hh) -> str:
-    """'a 15% loss limit, IRA 12% on its own, Brokerage 2% on its own', or 'no limit
-    for all accounts together, ...': the limits a plan is made with."""
+    """'15% for all your accounts together, 12% for IRA, and 2% for Brokerage', or
+    'none for all your accounts together, ...': the limits a plan is made with."""
     from .planner import near_term, retirement
     s = hh.settings
-    parts = [f"a {_limit_text(s.limit)} loss limit" if s.limit < schema.NO_LIMIT
-             else "no limit for all accounts together"]
+    parts = [f"{_limit_text(s.limit)} for all your accounts together"
+             if s.limit < schema.NO_LIMIT else "none for all your accounts together"]
     for g in (retirement(hh), near_term(hh)):
         if g is None:
             continue
         its = "its" if len(g["accounts"]) == 1 else "their"
-        parts.append(f"{g['label']} with no limit of {its} own" if g["limit"] >= schema.NO_LIMIT
-                     else f"{g['label']} {_limit_text(g['limit'])} on {its} own")
-    return ", ".join(parts)
+        parts.append(f"none of {its} own for {g['label']}" if g["limit"] >= schema.NO_LIMIT
+                     else f"{_limit_text(g['limit'])} for {g['label']}")
+    if len(parts) == 1:
+        return parts[0]
+    # a comma before the last when the accounts' names hold "and" themselves
+    last = ", and " if any(" and " in x for x in parts) else " and "
+    return ", ".join(parts[:-1]) + last + parts[-1]
 
 
 def _template(args) -> int:
