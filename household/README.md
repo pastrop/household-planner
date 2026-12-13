@@ -585,11 +585,12 @@ of them and at the household file's `max_loss_in_one_year_all_accounts` if it
 has one. For the made-up household below (fixed data):
 
 ```text
-Limits to compare for all accounts together: the lowest, the highest and the step, in percent,
-e.g. 2 10 2 [Enter: 5% to 20% in steps of 5%]:
+Loss limits to compare for all your accounts together: 5% to 20% in steps of 5% (the default).
+Press Enter to keep them, or type others for this run: the lowest, the highest and the step,
+for example 10 25 5 or 10% to 25% in steps of 5%:
 
-The plan at these limits (calendar years only; what-if's daily data can lower the stocks a little more).
-Write none to set your retirement accounts and your taxable accounts a limit each instead:
+The plan at these limits, measured with calendar-year returns (the check with daily prices
+may lower the stocks a little more):
 
    Limit  Stocks  Worst year and its loss        Expected gain a year  Tax due now
       5%   20.0%  2022: -5.0% ($43,475)                       $38,149      $18,909
@@ -597,11 +598,16 @@ Write none to set your retirement accounts and your taxable accounts a limit eac
      15%   40.2%  2008: -15.0% ($130,425)                     $45,154        -$870  <- household file
      20%   52.9%  2008: -20.0% ($173,900)                     $48,226        -$870
 
-Your loss limit, e.g. 10 for 10% [Enter: 15% from the household file]: 12.5
+Loss limit for all your accounts together: 15% (from your household file).
+Press Enter to keep it, or type another for this run, for example 10 for 10%,
+or none to give your retirement and taxable accounts a limit each instead: 12.5
 Planning with a 12.5% loss limit ...
 ```
 
-Enter keeps the file's limit; 10, 10% and 0.10 all mean 10%, and none means
+Enter keeps the file's limit, and so does Enter at the question about which
+limits to compare: an answer is for this run only and the file isn't changed.
+The rows can be typed as three numbers (10 25 5) or as the file writes them
+(10% to 25% in steps of 5%). For the limit, 10, 10% and 0.10 all mean 10%, and none means
 no limit for all accounts together (see "A limit for each group, none for the
 household"). A wrong answer is asked again. `--limit` skips the question, and
 so does running `plan` without a terminal, for example from a script; it then
@@ -693,9 +699,10 @@ the paths it has less.
   trades, less its tax due now. No money is added or taken out.
 
 For each table the section shows:
-- after 10 years: the middle result and the share of paths behind your
-  plan; then the 1-in-10 bad and good results;
-- after 1 year: the middle result and the share behind;
+- after 10 years: the middle result, and how many of the paths end with less
+  money than your plan; then a bad and a good result (1 path in 10 ends
+  worse than the first, 1 in 10 better than the second);
+- after 1 year: the same as the first;
 - the biggest fall of the group's money within the 10 years (middle, 1 in
   10, 1 in 100), beside the loss in the worst past year;
 - after 10 years with cash at past T-bill rates.
@@ -703,7 +710,7 @@ For each table the section shows:
 For the example household (fixed data, Damodaran's table for 1928-2025), against
 the plan at 15%, after 10 years:
 
-| Loss limit | Your money in stocks | The planner's 7% | History | 15% |
+| Loss limit | Your money in stocks | Planner's 7% (average year) | History | 15% |
 |---|---:|---:|---:|---:|
 | 5% | 20.0% | −$90,898 (72%) | −$263,204 (90%) | −$492,345 (96%) |
 | 10% | 29.7% | −$43,286 (70%) | −$132,924 (89%) | −$252,144 (96%) |
@@ -755,8 +762,9 @@ IRA is your retirement account: money for later, with years to recover from a ba
 With no limit for all accounts together, this limit sets how much of it goes
 into stocks.
 
-Limits to compare for IRA: the lowest, the highest and the step, in percent,
-e.g. 2 10 2 [Enter: 5% to 30% in steps of 5%]:
+Loss limits to compare for IRA: 5% to 30% in steps of 5% (the default).
+Press Enter to keep them, or type others for this run: the lowest, the highest and the step,
+for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits for IRA (calendar years only):
 
@@ -769,7 +777,9 @@ The plan at these limits for IRA (calendar years only):
      30%   84.8%  2008: -30.0% ($85,200)                       $22,247           $0
     none  100.0%  2008: -36.8% ($104,512)                      $23,456           $0
 
-Most IRA may lose in a year like 2008, e.g. 15 for 15%, or none [Enter: 15% from the household file]:
+Loss limit for IRA: 15% (from your household file).
+Press Enter to keep it, or type another for this run, for example 15 for 15%,
+or none for no limit of its own:
 ```
 
 The IRA is $284,000 of your money, after the 29% withdrawal tax. Each 5
@@ -781,7 +791,10 @@ two limits the IRA's trades are the same whether Brokerage's limit is 1%, 2%,
 5% or none: only Brokerage's trades change.
 
 The report shows each group's losses on its own, and "Other limits for IRA"
-and "Other limits for Brokerage" in place of "Other loss limits".
+and "Other limits for Brokerage" in place of "Other loss limits". Tax due now
+and the stocks sold come from the taxable accounts, so a group's table leaves
+those two columns out when every row has the same, and says so under the
+table: in this example the IRA's limit never changes Brokerage's trades.
 
 Without a limit for all accounts together, an account under neither group's
 limit has no limit at all (for example an HSA when
@@ -817,8 +830,9 @@ Brokerage is your taxable account. With only the
 household's limit, the planner may put most of the stocks in it, where they often cost
 the least tax. A limit of its own keeps it safer; the stocks then go to your other accounts.
 
-Limits to compare for Brokerage: the lowest, the highest and the step, in percent,
-e.g. 2 10 2 [Enter: 1% to 5% in steps of 1%]:
+Loss limits to compare for Brokerage: 1% to 5% in steps of 1% (the default).
+Press Enter to keep them, or type others for this run: the lowest, the highest and the step,
+for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits for Brokerage, the household at 15% (calendar years only):
 
@@ -831,7 +845,9 @@ The plan at these limits for Brokerage, the household at 15% (calendar years onl
      15%   49.3%  2008: -15.0% ($15,000)                       $20,882           $0           $0  <- the household's limit
     none  100.0%  2008: -36.8% ($36,800)                       $21,347           $0           $0
 
-Most Brokerage may lose in a year like 2008, e.g. 10 for 10%, or none [Enter: 15%, the household's limit]: 10
+Loss limit for Brokerage: 15%, the same as for all your accounts together.
+Press Enter to keep it, or type another for this run, for example 10 for 10%,
+or none for no limit of its own: 10
 Planning with a 15% loss limit, Brokerage 10% on its own ...
 ```
 
@@ -849,9 +865,12 @@ $21,343. So the answer 10 costs $634 a year of expected gain, and in a year
 like 2008 Brokerage would lose about $10,000 instead of $36,800.
 
 The report then adds:
-- a summary line, "Brokerage on its own: 2008 +2.8% → −10.0%, 2020 +0.8% →
-  +9.1%, 2022 +0.9% → −10.0%: within its own 10% limit in every judged year";
-- "Losses by group of accounts": each group's loss on its own money;
+- a summary line, "Brokerage: 0.0% in stocks now, 36.0% after the trades.
+  Return in past bad years, now → after the trades: 2008 +2.8% → −10.0%,
+  2020 +0.8% → +9.1%, 2022 +0.9% → −10.0%. Each of these years stays within
+  its 10% limit.";
+- "Losses by group of accounts": each group's return in past bad years, as a
+  percentage of the group's own money;
 - "Other limits for Brokerage": the table above, after planning;
 - the reason on each trade the limit needs, for example "keeps Brokerage
   within its own 10% limit; its interest costs 1.22% of its value a year in

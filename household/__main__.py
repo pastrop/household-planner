@@ -97,11 +97,24 @@ def _ladder_arg(text: str) -> schema.Ladder:
         raise argparse.ArgumentTypeError(f"{text!r}: {exc}") from exc
 
 
-def _ask_ladder(current: schema.Ladder, who: str) -> schema.Ladder | None:
+def _from_file(given: bool) -> str:
+    return "from your household file" if given else "the default"
+
+
+def _limit_prompt(who: str, one: bool, default: str, example: int) -> str:
+    """The question for a group's own loss limit; Enter keeps ``default``."""
+    return (f"\nLoss limit for {who}{'' if one else ' together'}: {default}.\nPress Enter to "
+            f"keep it, or type another for this run, for example {example} for {example}%,\n"
+            f"or none for no limit of {'its' if one else 'their'} own: ")
+
+
+def _ask_ladder(current: schema.Ladder, who: str, given: bool) -> schema.Ladder | None:
     """Ask which limits a table compares: the lowest, the highest and the step.
-    Enter keeps ``current``; None if the input ends before an answer."""
-    prompt = (f"\nLimits to compare for {who}: the lowest, the highest and the step, in "
-              f"percent,\ne.g. 2 10 2 [Enter: {current.text()}]: ")
+    Enter keeps ``current`` (``given``: the household file's); None if the input
+    ends before an answer."""
+    prompt = (f"\nLoss limits to compare for {who}: {current.text()} ({_from_file(given)}).\n"
+              f"Press Enter to keep them, or type others for this run: the lowest, the "
+              f"highest and the step,\nfor example 10 25 5 or 10% to 25% in steps of 5%: ")
     while True:
         try:
             text = input(prompt).strip()
@@ -135,15 +148,15 @@ def _ask_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
     print("\nThe loss limit is the most your money may lose in one calendar year, such as "
           "2008 or 2022.\nIt sets how much of your money goes into stocks.")
     if ask_rows:
-        ladder = _ask_ladder(s.limit_table, "all accounts together")
+        ladder = _ask_ladder(s.limit_table, "all your accounts together",
+                             "limit_table" in hh.settings_given)
         if ladder is None:
             return None
         s.limit_table = ladder
     before()
     rows = loss_limit_choices(hh, market, tax_budget=tax_budget)
-    print("\nThe plan at these limits (calendar years only; what-if's daily data can lower "
-          "the stocks a little more).\nWrite none to set your retirement accounts and your "
-          "taxable accounts a limit each instead:\n")
+    print("\nThe plan at these limits, measured with calendar-year returns (the check with "
+          "daily prices\nmay lower the stocks a little more):\n")
     print(f"  {'Limit':>6}  {'Stocks':>6}  {'Worst year and its loss':<30}"
           f"{'Expected gain a year':>21}  {'Tax due now':>11}")
     for r in rows:
@@ -153,9 +166,12 @@ def _ask_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = True,
         print(f"  {_limit_text(r['limit']):>6}  {r['stocks_share']:>6.1%}  {loss:<30}"
               f"{money(r['expected_gain']):>21}  {money(r['tax_now']):>11}{mark}")
     saved = hh.settings.limit if hh.limit_given else None
-    prompt = ("\nYour loss limit, e.g. 10 for 10%, or none"
-              + (f" [Enter: {_limit_text(saved)} from the household file]" if saved else "")
-              + ": ")
+    instead = "or none to give your retirement and taxable accounts a limit each instead"
+    prompt = (f"\nLoss limit for all your accounts together: {_limit_text(saved)} (from your "
+              f"household file).\nPress Enter to keep it, or type another for this run, for "
+              f"example 10 for 10%,\n{instead}: " if saved else
+              f"\nType the loss limit for all your accounts together, for example 10 for "
+              f"10%,\n{instead}: ")
     while True:
         try:
             text = input(prompt).strip()
@@ -194,7 +210,7 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None, *, ask_rows: boo
              f"With no limit for all accounts together, this limit sets how much of {them} "
              f"goes\ninto stocks."))
     if ask_rows:
-        ladder = _ask_ladder(s.retirement_table, who)
+        ladder = _ask_ladder(s.retirement_table, who, "retirement_table" in hh.settings_given)
         if ladder is None:
             return NO_ANSWER
         s.retirement_table = ladder
@@ -213,10 +229,9 @@ def _ask_retirement_limit(hh, market, tax_budget: float | None, *, ask_rows: boo
         print(f"  {lim:>6}  {g['stocks_share']:>6.1%}  {loss:<30}"
               f"{money(r['expected_gain']):>22}  {money(r['tax_now']):>11}{mark}")
     saved = s.retirement_limit
-    default = (f"{_near_text(saved)} from the household file" if saved is not None
-               else "none, no limit of their own")
-    prompt = (f"\nMost {who} may lose{'' if one else ' together'} in a year like 2008, e.g. "
-              f"15 for 15%, or none [Enter: {default}]: ")
+    default = (f"{_near_text(saved)} (from your household file)" if saved is not None
+               else "none (the default)")
+    prompt = _limit_prompt(who, one, default, 15)
     while True:
         try:
             text = input(prompt).strip()
@@ -259,7 +274,7 @@ def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = Tr
               f"no limit for all accounts together, this limit sets how much of {them} goes "
               f"into\nstocks; with none, the planner may put all of {them} in stocks.")
     if ask_rows:
-        ladder = _ask_ladder(s.near_term_table, who)
+        ladder = _ask_ladder(s.near_term_table, who, "near_term_table" in hh.settings_given)
         if ladder is None:
             return NO_ANSWER
         s.near_term_table = ladder
@@ -282,11 +297,10 @@ def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = Tr
               f"{money(r['expected_gain']):>22}  {money(r['tax_now']):>11}"
               f"  {money(r['taxable_stocks_sold']):>11}{mark}")
     saved = s.near_term_limit
-    default = (f"{_near_text(saved)} from the household file" if saved is not None
-               else f"{_limit_text(s.limit)}, the household's limit"
-               if s.limit < schema.NO_LIMIT else "none, no limit of their own")
-    prompt = (f"\nMost {who} may lose{'' if one else ' together'} in a year like 2008, e.g. "
-              f"10 for 10%, or none [Enter: {default}]: ")
+    default = (f"{_near_text(saved)} (from your household file)" if saved is not None
+               else f"{_limit_text(s.limit)}, the same as for all your accounts together"
+               if s.limit < schema.NO_LIMIT else "none (the default)")
+    prompt = _limit_prompt(who, one, default, 10)
     while True:
         try:
             text = input(prompt).strip()
