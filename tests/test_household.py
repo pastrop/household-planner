@@ -236,6 +236,10 @@ def test_check_report_is_in_whole_sentences(example):
     assert ("- **Your money: $869,500.** Your brokers show $1,000,000. Traditional accounts "
             "count at 71% of their value, because 29% of what you withdraw from them goes to "
             "tax.") in md
+    # the expected returns are for an average year
+    assert ("The expected yearly returns are rough figures for an average year: 7.0% for "
+            "stocks,") in md
+    assert "| Holding | Yield | Expected return in an average year |" in md
     assert ("- **Return of your money in past bad years:** -32.2% in 2008, +29.8% in 2020 and "
             "-20.4% in 2022. In 2008 and 2022, the loss is larger than your 15% limit.") in md
     assert "### 401(k), a traditional account: tax is due when you withdraw" in md

@@ -167,11 +167,12 @@ def markdown(res: dict[str, Any]) -> str:
         tables = ((["\"Other loss limits\""] if res.get("limit_table") else [])
                   + [f"\"Other limits for {g['label']}\"" for g in groups
                      if res.get(_table_key(g))])
-        push(f"- **Expected gain:** {money(eg['before'])} a year now, {money(eg['after'])} "
-             f"after the trades. This is what your money is expected to earn in a year, after "
-             f"the yearly tax on dividends and interest, if stocks return "
-             f"{pct(s['expected_returns']['stocks'], digits=0)} a year and "
-             f"{_cash_earns(res)}. A lower loss limit gives a smaller expected gain"
+        push(f"- **Expected gain in an average year:** {money(eg['before'])} now, "
+             f"{money(eg['after'])} after the trades. This is what all your accounts together "
+             f"are expected to earn in one year if stocks return "
+             f"{pct(s['expected_returns']['stocks'], digits=0)}, which is the average of good "
+             f"and bad years, and {_cash_earns(res)}.{_bad_year_text(a)} {_counted(res)} A "
+             f"lower loss limit gives a smaller expected gain"
              + (f": see the table{'s' if len(tables) > 1 else ''} {_and(tables)}"
                 if tables else "") + ".")
     push(f"- **Yearly tax on dividends and interest:** {money(b['yearly_tax'])} now, "
@@ -357,14 +358,14 @@ def markdown(res: dict[str, Any]) -> str:
         push("")
         push("Each row is the plan worked out again with a different limit for all your "
              "accounts together; everything else stays the same. A lower limit means a "
-             "smaller loss in a year like 2008, and a smaller expected gain in ordinary "
-             "years.")
+             "smaller loss in a year like 2008, and a smaller expected gain in an average "
+             "year, counted as in the summary. " + _counted(res))
         push("")
         with_g = [g for g in groups if g["limit"] is not None]
         push("| Limit for all your accounts | Your money in stocks | Your worst past year | "
              "Your loss in that year | "
              + "".join(f"Worst past year for {g['label']} | " for g in with_g)
-             + "Expected gain a year | Tax due now |")
+             + "Expected gain in an average year | Tax due now |")
         push("|---|---:|---:|---:|" + "---:|" * len(with_g) + "---:|---:|")
         for x in rows:
             lim = pct(x["limit"], digits=0) + (" (yours)" if x["yours"] else "")
@@ -667,6 +668,35 @@ def _cash_earns(res: dict[str, Any]) -> str:
     return "cash and bond funds earn what they paid out over the past year"
 
 
+def _bad_year_text(a: dict[str, Any]) -> str:
+    """' Single years can be far from it: in 2008, all your accounts together would have
+    lost $130,364 after the trades.'  The worst past bad year after the trades, if it
+    lost money."""
+    judged = [y for y in a["years"] if y["judged"] and y["your_money"] is not None]
+    if not judged:
+        return ""
+    w = min(judged, key=lambda y: y["your_money"])
+    if w["your_money"] >= 0:
+        return ""
+    return (f" Single years can be far from it: in {w['year']}, all your accounts together "
+            f"would have lost {money(-w['your_money'] * a['your_money'])} after the trades.")
+
+
+def _counted(res: dict[str, Any]) -> str:
+    """How the expected gain counts taxes: after the yearly tax in taxable accounts,
+    and traditional accounts after the tax due when you withdraw."""
+    text = ("The gain in taxable accounts is counted after the yearly tax on dividends and "
+            "interest.")
+    trad = [x["account"] for x in res.get("accounts") or [] if x.get("type") == "traditional"]
+    w = (res.get("settings") or {}).get("withdrawal_tax")
+    if trad and w:
+        digits = 0 if abs(w * 100 - round(w * 100)) < 1e-9 else 1
+        text += (f" In traditional accounts ({_and(trad)}), gains and losses are counted at "
+                 f"{pct(1 - w, digits=digits)}, because {pct(w, digits=digits)} of what you "
+                 f"withdraw from them goes to tax.")
+    return text
+
+
 def _tax_note(res: dict[str, Any]) -> str:
     """The end of the summary's line on the trades: the tax they cost now."""
     tax = res["tax_now"]
@@ -884,17 +914,18 @@ def _push_group_table(push, res: dict[str, Any], near: dict[str, Any]) -> None:
          f"{near['label']}; everything else stays the same, {where}. A lower limit keeps "
          f"more of {these} in bonds and cash. The columns \"In stocks\", \"Worst past "
          f"year\" and \"Loss in that year\" are for {near['label']} alone. \"Expected gain "
-         f"a year, all accounts\" is what all your accounts together are expected to earn "
-         f"in a year with that row's plan, after the yearly tax on dividends and interest, "
-         f"if stocks return {pct(res['settings']['expected_returns']['stocks'], digits=0)} "
-         f"a year and {_cash_earns(res)}, as in the summary.")
+         f"in an average year, all accounts\" is what all your accounts together are "
+         f"expected to earn in one year with that row's plan, if stocks return "
+         f"{pct(res['settings']['expected_returns']['stocks'], digits=0)}, which is the "
+         f"average of good and bad years, and {_cash_earns(res)}, as in the summary. "
+         f"{_counted(res)}")
     push("")
     # tax due now and the stocks sold come from the taxable accounts: a column
     # that is the same in every row says nothing about this group's limit
     same = (len({round(x["tax_now"]) for x in rows}) == 1
             and len({round(x["taxable_stocks_sold"]) for x in rows}) == 1)
     push(f"| Limit for {near['label']} | In stocks | Worst past year | Loss in that year | "
-         f"Expected gain a year, all accounts |"
+         f"Expected gain in an average year, all accounts |"
          + ("" if same else " Tax due now | Stocks sold in taxable accounts |"))
     push("|---|---:|---:|---:|---:|" + ("" if same else "---:|---:|"))
     for x in rows:

@@ -612,7 +612,8 @@ def markdown(res: dict[str, Any]) -> str:
     cash = ("cash and bond funds earn what their bonds yield today (see \"What cash and bond "
             "funds earn\")" if (res.get("treasury") or {}).get("used") else
             "cash and bond funds earn what they paid out over the past year")
-    push(f"The expected yearly returns are rough figures: {pct(er['stocks'])} for stocks, "
+    push(f"The expected yearly returns are rough figures for an average year: "
+         f"{pct(er['stocks'])} for stocks, "
          f"{pct(er['real_estate'])} for real estate and {pct(er['commodities'])} for "
          f"commodities, while {cash}. Inflation is taken as {pct(s['inflation'])} a year. The "
          f"table shows each holding's expected return after the yearly tax on its dividends and "
@@ -620,7 +621,8 @@ def markdown(res: dict[str, Any]) -> str:
          f"grows at the full rate, because the tax due when you withdraw it is already taken "
          f"off your money.")
     push("")
-    push("| Holding | Yield | Expected return a year | In a taxable account, after tax | "
+    push("| Holding | Yield | Expected return in an average year | In a taxable account, "
+         "after tax | "
          "The same, after inflation | In other accounts, after inflation | Held in |")
     push("|---|---:|---:|---:|---:|---:|---|")
     for r in res["after_tax"]:

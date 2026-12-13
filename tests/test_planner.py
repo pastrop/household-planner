@@ -416,7 +416,18 @@ def test_other_loss_limits(example):
     assert mine["tax_now"] == pytest.approx(example["tax_now"])
     text = plan_report.markdown(example)
     assert "| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | -$870 |" in text
-    assert "Expected gain:** $54,419 a year now, $45,140 after the trades." in text
+    assert ("- **Expected gain in an average year:** $54,419 now, $45,140 after the trades. This "
+            "is what all your accounts together are expected to earn in one year if stocks "
+            "return 7%, which is the average of good and bad years, and cash and bond funds earn "
+            "what they paid out over the past year. Single years can be far from it: in 2008, "
+            "all your accounts together would have lost $130,364 after the trades. The gain in "
+            "taxable accounts is counted after the yearly tax on dividends and interest. In "
+            "traditional accounts (401(k)), gains and losses are counted at 71%, because 29% of "
+            "what you withdraw from them goes to tax.") in text
+    assert ("A lower limit means a smaller loss in a year like 2008, and a smaller expected gain "
+            "in an average year, counted as in the summary.") in text
+    assert "| Your loss in that year | Expected gain in an average year | Tax due now |" in text
+    assert "ordinary years" not in text and "Expected gain a year" not in text
 
 
 def test_limit_between_the_table_rows(market):
@@ -706,12 +717,15 @@ def test_the_report_shows_each_group(soon):
     # other limits for Brokerage, the household at 15%
     # no row sells or owes tax: those columns are left out
     assert ("| Limit for Brokerage | In stocks | Worst past year | Loss in that year | "
-            "Expected gain a year, all accounts |\n") in text
+            "Expected gain in an average year, all accounts |\n") in text
     assert ("The columns \"In stocks\", \"Worst past year\" and \"Loss in that year\" are for "
-            "Brokerage alone. \"Expected gain a year, all accounts\" is what all your accounts "
-            "together are expected to earn in a year with that row's plan, after the yearly tax "
-            "on dividends and interest, if stocks return 7% a year and cash and bond funds earn "
-            "what they paid out over the past year, as in the summary.") in text
+            "Brokerage alone. \"Expected gain in an average year, all accounts\" is what all "
+            "your accounts together are expected to earn in one year with that row's plan, if "
+            "stocks return 7%, which is the average of good and bad years, and cash and bond "
+            "funds earn what they paid out over the past year, as in the summary. The gain in "
+            "taxable accounts is counted after the yearly tax on dividends and interest. In "
+            "traditional accounts (IRA), gains and losses are counted at 71%, because 29% of "
+            "what you withdraw from them goes to tax.") in text
     assert "| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 |\n" in text
     assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 |\n" in text
     assert ('The row marked "(yours)" is the plan in this report; the other rows are not '
@@ -941,6 +955,10 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     out = capsys.readouterr().out
     assert out.count("Reading prices and fund data") == 1
     assert "Brokerage is your taxable account. With only the" in out
+    # the tables of limits say what "Expected gain" is
+    assert out.count("\"Expected gain\" is what all your accounts together are expected to "
+                     "earn\nin an average year with that plan.") == 2
+    assert "Household gain a year" not in out and "Expected gain a year" not in out
     assert "<- the household's limit" in out
     assert ("Planning with these loss limits: 15% for all your accounts together and 15% for "
             "Brokerage.") in out
@@ -952,8 +970,8 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     # none: shown, not limited
     answers[:] = ["", "", "", "none"]
     assert cli.main(args) == 0
-    assert ("Planning with these loss limits: 15% for all your accounts together and none of "
-            "its own for Brokerage.") in capsys.readouterr().out
+    assert ("Planning with these loss limits: 15% for all your accounts together and none for "
+            "Brokerage alone.") in capsys.readouterr().out
     assert (saved()["limit"], saved()["set"]) == (None, True)
 
     # a wrong answer is asked again
@@ -1245,7 +1263,7 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
     answers[:] = ["", "20", "", "none"]
     assert cli.main(args) == 0
     assert ("Planning with these loss limits: none for all your accounts together, 20% for IRA "
-            "and none of its own for Brokerage.") in capsys.readouterr().out
+            "and none for Brokerage alone.") in capsys.readouterr().out
     assert (saved()["retirement"]["limit"], saved()["near"]["limit"]) == (.2, None)
 
     # --retirement-limit skips its question, not the next one
@@ -1261,6 +1279,33 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
     assert cli.main(args) == 1
     assert "You gave no limit for your retirement accounts, so nothing was planned." in \
         capsys.readouterr().err
+
+
+def test_the_retirement_question_with_a_household_limit(tmp_path, market, monkeypatch, capsys):
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps({"settings": {
+        "max_loss_in_one_year_all_accounts": "15%",
+        "max_loss_in_one_year_retirement_accounts": "15%",
+        "max_loss_in_one_year_taxable_accounts": "2%"}, **SOON}))
+    monkeypatch.setattr("household.market.YahooMarket", lambda refresh=False: market)
+    monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
+    monkeypatch.setattr(planner, "core_funds", lambda: dict(planner.CORE_FALLBACK))
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = [""] * 10                      # Enter keeps the file's tables and limits
+
+    def answer(prompt=""):
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+    monkeypatch.setattr("builtins.input", answer)
+    assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif"]) == 0
+    out = capsys.readouterr().out
+    assert ("IRA is your retirement account: money for later, with years to recover from a bad "
+            "one.\nThe household's 15% limit covers it too; a limit for this account adds a "
+            "second\none, counted on the value of this account alone.") in out
+    assert out.count("\"Expected gain\" is what all your accounts together are expected to "
+                     "earn\nin an average year with that plan.") == 3
+    assert "their money" not in out and "its money" not in out
 
 
 def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monkeypatch,
@@ -1287,7 +1332,7 @@ def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monk
                           "it, or type another for this run, for example 15 for 15%,\nor "
                           "none for no limit of its own: ")
     assert ("Planning with these loss limits: none for all your accounts together, 12% for IRA "
-            "and none of its own for Brokerage.") in out
+            "and none for Brokerage alone.") in out
     # the same from the command line
     assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif", "--limit",
                      "none", "--retirement-limit", "12", "--near-limit", "4"]) == 0

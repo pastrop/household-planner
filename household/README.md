@@ -538,10 +538,13 @@ The report goes next to the input file as `household_plan.md` and
   a year against what the cash fund earns at today's rates (4.38% for VUSXX on
   9 December 2026), the loss limit sets how much, and the share in stocks if
   stocks returned 5% instead;
-- the expected gain a year, now and after the trades;
+- the expected gain in an average year, now and after the trades: what all
+  your accounts together are expected to earn in one year with stocks at 7%,
+  the average of good and bad years, after the yearly tax in taxable accounts,
+  and with traditional accounts counted after the tax due when you withdraw;
 - the plan again at other loss limits (by default 5% to 20% in steps of 5%,
   and yours): stocks, the loss in the worst past year in percent and dollars,
-  the expected gain a year and the tax due now (only with a limit for all
+  the expected gain in an average year and the tax due now (only with a limit for all
   accounts together);
 - the losses of your retirement accounts on their own, and the plan again at
   other limits for them (by default 5% to 30% in steps of 5%, yours and none),
@@ -593,9 +596,11 @@ Press Enter to keep them, or type others for this run: the lowest, the highest a
 for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits, measured with calendar-year returns (the check with daily prices
-may lower the stocks a little more):
+may lower the stocks a little more).
+"Expected gain" is what all your accounts together are expected to earn
+in an average year with that plan.
 
-   Limit  Stocks  Worst year and its loss        Expected gain a year  Tax due now
+   Limit  Stocks  Worst year and its loss               Expected gain  Tax due now
       5%   20.0%  2022: -5.0% ($43,475)                       $38,149      $18,909
      10%   29.7%  2008: -10.0% ($86,950)                      $41,595       $5,957
      15%   40.2%  2008: -15.0% ($130,425)                     $45,154        -$870  <- household file
@@ -648,7 +653,7 @@ itself as the plan had to be for what-if's daily data; your own row is the
 plan itself, after rounding, with the same numbers as the report's summary.
 For the same household (fixed data, $869,500 of your money):
 
-| Limit for all your accounts | Your money in stocks | Your worst past year | Your loss in that year | Expected gain a year | Tax due now |
+| Limit for all your accounts | Your money in stocks | Your worst past year | Your loss in that year | Expected gain in an average year | Tax due now |
 |---|---:|---:|---:|---:|---:|
 | 5% | 20.0% | −5.0% (2008) | −$43,475 | $38,149 | $18,909 |
 | 10% | 29.7% | −10.0% (2022) | −$86,950 | $41,595 | $5,957 |
@@ -662,7 +667,7 @@ account has to sell stocks with gains.
 ### Other limits over 10 years
 
 The tables of other limits show each limit's plan in the worst past year,
-and its expected gain with stocks at 7% a year. The report's section
+and its expected gain in an average year, with stocks at 7%. The report's section
 "Other limits over 10 years" shows what each row would do over the next 10
 years, at several stock returns. It runs every row of every table through the
 same 10,000 ten-year paths and compares each row with your plan, in dollars of
@@ -775,9 +780,11 @@ Loss limits to compare for IRA: 5% to 30% in steps of 5% (the default).
 Press Enter to keep them, or type others for this run: the lowest, the highest and the step,
 for example 10 25 5 or 10% to 25% in steps of 5%:
 
-The plan at these limits for IRA (calendar years only):
+The plan at these limits for IRA (calendar years only).
+"Expected gain" is what all your accounts together are expected to earn
+in an average year with that plan.
 
-   Limit  Stocks  Worst year and its loss        Household gain a year  Tax due now
+   Limit  Stocks  Worst year and its loss                Expected gain  Tax due now
       5%   21.5%  2022: -5.0% ($14,200)                        $17,025           $0
      10%   36.1%  2008: -10.0% ($28,400)                       $18,276           $0
      15%   50.8%  2008: -15.0% ($42,600)                       $19,527           $0  <- household file
@@ -844,9 +851,11 @@ Loss limits to compare for Brokerage: 1% to 5% in steps of 1% (the default).
 Press Enter to keep them, or type others for this run: the lowest, the highest and the step,
 for example 10 25 5 or 10% to 25% in steps of 5%:
 
-The plan at these limits for Brokerage, the household at 15% (calendar years only):
+The plan at these limits for Brokerage, the household at 15% (calendar years only).
+"Expected gain" is what all your accounts together are expected to earn
+in an average year with that plan.
 
-   Limit  Stocks  Worst year and its loss        Household gain a year  Tax due now  Stocks sold
+   Limit  Stocks  Worst year and its loss                Expected gain  Tax due now  Stocks sold
       1%    9.7%  2008: -1.0% ($1,000)                         $20,352           $0           $0
       2%   12.7%  2022: -2.0% ($2,000)                         $20,395           $0           $0
       3%   15.6%  2022: -3.0% ($3,000)                         $20,435           $0           $0
@@ -918,7 +927,7 @@ tax) and $13,000 of MSFT ($1,560): AAPL fell 56.9% in 2008 and MSFT 44%.
 | 2022 | −20.4% | −13.4% |
 | Yearly tax on dividends and interest | $1,571 | $1,081 |
 | AAPL, counting funds | 16.5% | 13.3% |
-| Expected gain a year on your money | $54,419 | $45,140 |
+| Expected gain in an average year | $54,419 | $45,140 |
 
 - **What each sale is worth**, over 10 years against the best plan that keeps
   the holding: BND $2,380, VFIAX $18,763, QQQ $20,985. A plan that keeps
@@ -1177,7 +1186,7 @@ also check:
   failed.
 
 ```bash
-uv run pytest -q      # 260 passed
+uv run pytest -q      # 261 passed
 ```
 
 ## Known limits
