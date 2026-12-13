@@ -369,17 +369,17 @@ def build_assets(hh: Household, positions: list[K.Position], cands: list[K.Posit
         r, acct = p.rec, p.account
         a.whole_shares = r.kind in ("etf", "stock") and bool(p.price)
         if not r.recognised or r.kind == "unknown":
-            a.note = "not recognised, so it is left as it is"
+            a.note = "The planner doesn't recognise this holding, so it leaves it as it is."
         elif not _full_history(p):
-            missing = ", ".join(str(y) for y in K.STRESS_YEARS if p.returns.get(y) is None)
-            a.note = f"no data for {missing}, so it is left as it is"
+            missing = names_text([str(y) for y in K.STRESS_YEARS if p.returns.get(y) is None])
+            a.note = f"It has no price data for {missing}, so the planner leaves it as it is."
         else:
             a.can_sell = p.value > 0
             if (acct.taxable and not p.lots and r.kind not in ("money_market", "cash")
                     and p.value > 0):
                 a.can_sell = False
-                a.note = ("no purchases listed, so the tax on selling it is unknown; "
-                          "it isn't sold")
+                a.note = ("Your household file lists no purchases for it, so the tax on "
+                          "selling it is unknown, and the planner doesn't sell it.")
             if r.kind not in ("stock", "cash"):
                 menu = _menu(acct)
                 a.can_buy = p.symbol in menu if menu is not None else a.bucket is not None
@@ -868,12 +868,13 @@ def _kind(a: Asset) -> str:
 
 
 def _tax_text(t: dict, taxfree: bool) -> str:
+    """A sentence on the tax a sale costs."""
     if taxfree:
-        return "no tax in this account"
+        return "Sales aren't taxed in this account."
     if not t.get("gain"):
-        return "no gain or loss"
+        return "The sale has no gain or loss, so it costs no tax."
     term = "long-term" if t.get("long_term") else "short-term"
-    return f"{_money(t['tax'])} of tax on a {term} gain of {_money(t['gain'])}"
+    return f"The sale costs {_money(t['tax'])} of tax on a {term} gain of {_money(t['gain'])}."
 
 
 def _is_stock(a: Asset) -> bool:
@@ -887,18 +888,42 @@ def _swap(a: Asset, buys: list[tuple[Asset, float]]) -> Asset | None:
     return max(same, key=lambda bd: bd[1])[0] if same else None
 
 
-def _within_own(near: dict[str, Any]) -> str:
-    own = "its own" if len(near["accounts"]) == 1 else "their own"
-    return f"{near['label']} within {own} {limit_text(near['limit'])} limit"
+def _within(near: dict[str, Any]) -> str:
+    """'Brokerage within its 2% limit'."""
+    their = "its" if len(near["accounts"]) == 1 else "their"
+    return f"{near['label']} within {their} {limit_text(near['limit'])} limit"
 
 
-def _room_text(group: dict[str, Any] | None, whole: bool) -> str | None:
+def _room_text(group: dict[str, Any] | None, whole: bool, limit: float) -> str | None:
     """The limit a trade in this account makes room under: its group's own where
-    that is the one that binds (or the household has none), else the household's;
-    None when the account has no limit at all."""
+    that is the one that binds (or the household has none), else the household's
+    (``limit``); None when the account has no limit at all."""
     if group is not None and (group.get("binding") or not whole):
         return f"the {limit_text(group['limit'])} limit for {group['label']}"
-    return "the loss limit" if whole else None
+    return f"your {limit_text(limit)} limit for all your accounts together" if whole else None
+
+
+def _moved(r: float) -> str:
+    """'fell 39%', 'rose 4%'."""
+    return f"fell {-r:.0%}" if r < 0 else f"rose {r:.0%}"
+
+
+def _drag_text(what: str, drag: float) -> str:
+    """'Holding it here costs 1.05% of its value a year in tax on its interest.'"""
+    return f"Holding it here costs {drag:.2%} of its value a year in tax on its {what}."
+
+
+def _paid_for(a: Asset, here: list[tuple[Asset, float]]) -> str:
+    """Where the money from a sale goes: 'The money pays for the SPYM bought in this
+    account.'"""
+    names = list(dict.fromkeys(b.symbol for b, _ in here if b is not a))
+    if not names:
+        return "The money stays in this account as cash."
+    return f"The money pays for the {names_text(names)} bought in this account."
+
+
+def _keep_text(a: Asset) -> str:
+    return f'To keep {a.symbol}, list it under "holdings_to_keep" in your household file.'
 
 
 def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
@@ -906,7 +931,7 @@ def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
            binding: tuple[int, ...] = (), split: float | None = None,
            split_set: bool = True, near: dict[str, Any] | None = None,
            whole: bool = True) -> str:
-    """One line on why a trade is in the plan.
+    """Why a trade is in the plan, in a few full sentences.
 
     ``here`` / ``everywhere``: (fund, dollars) bought in this trade's account / in
     the household; ``past_limit``: the household was past the loss limit before
@@ -915,44 +940,45 @@ def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
     account is in (the near-term accounts or the retirement accounts): its
     accounts, label and limit, the past years whose loss is at that limit after
     the plan ("binding"), and whether it was past that limit before ("past");
-    ``whole``: the household has a limit for all accounts together.  Without
-    one, the group's limit is the one that counts: its binding years and "past"
-    stand in for the household's.
+    ``whole``: the household has a limit for all accounts together (``s.limit``).
+    Without one, the group's limit is the one that counts: its binding years and
+    "past" stand in for the household's.
     """
     kind, taxfree = _kind(a), not a.account.taxable
     drag = T.after_tax(a.rec, s)["drag"]
+    sym = a.symbol
     near_binds = (near is not None and a.account.name in near["accounts"]
                   and bool(near.get("binding")))
     if not whole:
         binding = tuple(near["binding"]) if near else ()
         past_limit = bool(near and near.get("past"))
-    room = _room_text(near, whole)
+    room = _room_text(near, whole, s.limit)
     if t["action"] == "sell":
         if t.get("gain") is not None and t["gain"] < 0:
-            return f"sold at a {_money(-t['gain'])} loss, which lowers the tax due now"
+            return f"Sold at a loss of {_money(-t['gain'])}, which lowers the tax due now."
         tax = _tax_text(t, taxfree)
         if kind == "cash":
-            return f"cash: the money goes into the funds bought in this account; {tax}"
+            return (f"{sym} is cash. {_paid_for(a, list(here))}"
+                    + (f" {tax}" if t.get("gain") and not taxfree else ""))
         if near_binds and kind in ("stock", "stocks") and whole:
             fell = {y: a.pos.returns[y] for y in near["binding"]
                     if a.pos.returns.get(y) is not None and a.pos.returns[y] < 0}
             if fell:
                 y = min(fell, key=fell.get)
-                return (f"fell {-fell[y]:.0%} in {y}: selling it keeps {_within_own(near)}; "
-                        f'{tax}. To hold on to it, list it under "holdings_to_keep" in the '
-                        f'household file')
+                return (f"{sym} fell {-fell[y]:.0%} in {y}. Selling it keeps "
+                        f"{_within(near)}. {tax} {_keep_text(a)}")
         if kind == "bonds":
             if not taxfree:
-                return (f"its interest costs {drag:.2%} of its value a year in tax here; "
-                        f"bonds are held in an account without tax instead; {tax}")
-            return f"the money goes into the funds bought in this account; {tax}"
+                return (f"{_drag_text('interest', drag)} The plan holds bonds in an account "
+                        f"where interest isn't taxed instead. {tax}")
+            return f"{_paid_for(a, list(here))} {tax}"
         swap_here = _swap(a, list(here))
         if swap_here is not None and not taxfree:
             g_old, g_new = _growth(a, s), _growth(swap_here, s)
             if g_new - g_old >= 0.005:
-                return (f"its payouts are taxed every year: after tax it grows about "
-                        f"{g_old:.1%} a year here, against {g_new:.1%} for "
-                        f"{swap_here.symbol}; {tax}")
+                return (f"Its dividends are taxed every year, so after tax it is expected "
+                        f"to grow about {g_old:.1%} a year in this account, while "
+                        f"{swap_here.symbol} is expected to grow {g_new:.1%}. {tax}")
         swap = swap_here or _swap(a, list(everywhere))
         if swap is not None:
             gaps = {y: swap.pos.returns[y] - a.pos.returns[y] for y in binding
@@ -960,61 +986,57 @@ def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
                     and swap.pos.returns.get(y) is not None}
             y = max(gaps, key=gaps.get) if gaps else None
             if y is not None and gaps[y] >= 0.05:
-                who = "the household" if whole else near["label"]
-                return (f"fell {-a.pos.returns[y]:.0%} in {y}, against "
-                        f"{-swap.pos.returns[y]:.0%} for {swap.symbol}: without it "
-                        f"{who} can hold more stocks within {room}; {tax}. "
-                        f'To hold on to it, list it under "holdings_to_keep" in the '
-                        f'household file')
+                within = (f"within {room}" if room else "")
+                return (f"{sym} {_moved(a.pos.returns[y])} in {y}, while {swap.symbol} "
+                        f"{_moved(swap.pos.returns[y])}. Selling it lets the plan hold more "
+                        f"of other stocks{' ' + within if within else ''}. {tax} "
+                        f"{_keep_text(a)}")
         if near_binds and kind in ("stock", "stocks") and not whole:
             fell = {y: a.pos.returns[y] for y in near["binding"]
                     if a.pos.returns.get(y) is not None and a.pos.returns[y] < 0}
             if fell:
                 y = min(fell, key=fell.get)
-                return (f"fell {-fell[y]:.0%} in {y}: selling it keeps {_within_own(near)}; "
-                        f'{tax}. To hold on to it, list it under "holdings_to_keep" in the '
-                        f'household file')
+                return (f"{sym} fell {-fell[y]:.0%} in {y}. Selling it keeps "
+                        f"{_within(near)}. {tax} {_keep_text(a)}")
         parts = []
         if past_limit:
-            parts.append("lowers the household's loss in a bad year" if whole
+            parts.append("lowers the loss of all your money in a bad year" if whole
                          else f"lowers the loss of {near['label']} in a bad year")
         if (split is not None and a.rec.split.get("us_stocks", 0.0) >= 0.5
                 and any(b.rec.split.get("intl_stocks", 0.0) >= 0.5 for b, _ in here)):
             parts.append(f"makes room for international stocks, which you set at "
                          f"{split:.0%} of your stocks" if split_set else
-                         f"makes room for international stocks, kept near today's "
-                         f"{split:.0%} of your stocks")
+                         f"makes room for international stocks, which the plan keeps near "
+                         f"today's {split:.0%} of your stocks")
         if parts:
-            return f"{' and '.join(parts)}; {tax}"
-        return f"the money goes into the funds bought in this account; {tax}"
+            return f"Selling it {' and '.join(parts)}. {tax}"
+        return f"{_paid_for(a, list(here))} {tax}"
     intl = a.rec.split.get("intl_stocks", 0.0) >= 0.5
     if near_binds and kind in ("bonds", "cash"):
-        return (f"keeps {_within_own(near)}"
-                + ("" if taxfree else
-                   f"; its interest costs {drag:.2%} of its value a year in tax here"))
+        return f"Keeps {_within(near)}." + ("" if taxfree else
+                                           " " + _drag_text("interest", drag))
     if taxfree and kind in ("bonds", "cash"):
-        return (f"its interest isn't taxed in this account; in a taxable account it would "
-                f"cost {drag:.2%} of its value each year")
+        return (f"Its interest isn't taxed in this account; in a taxable account, holding it "
+                f"would cost {drag:.2%} of its value a year in tax.")
     if intl and split is not None:
-        where = ("its dividends aren't taxed in this account" if taxfree
-                 else f"its dividends cost {drag:.2%} of its value a year in tax here")
-        near = (f"the {split:.0%} of your stocks you set" if split_set
-                else f"today's {split:.0%} of your stocks")
-        return f"keeps international stocks near {near}; {where}"
+        where = ("Its dividends aren't taxed in this account." if taxfree
+                 else _drag_text("dividends", drag))
+        share = (f"the {split:.0%} of your stocks that you set" if split_set
+                 else f"today's {split:.0%} of your stocks")
+        return f"Keeps international stocks near {share}. {where}"
     if not taxfree and kind in ("stock", "stocks"):
-        return (f"stocks pay little taxable income ({drag:.2%} of their value a year), so "
-                f"they cost the least tax here")
+        return (f"Stock funds pay little in dividends, so they cost the least tax in a taxable "
+                f"account: holding it here costs {drag:.2%} of its value a year in tax.")
     if taxfree:
         if room is None:
-            return ("this account has no loss limit, so its money goes where it is "
-                    "expected to grow the most, at no tax cost in this account")
-        return f"uses the room left under {room}, at no tax cost in this account"
+            return ("This account has no loss limit, so its money goes where it is expected "
+                    "to grow the most. Dividends and interest aren't taxed in this account.")
+        return (f"Puts more of the money in stocks, as far as {room} allows. Dividends aren't "
+                f"taxed in this account.")
     if kind in ("bonds", "cash"):
-        who = ("the household's loss" if whole or near is None
-               else f"the loss of {near['label']}")
-        return (f"lowers {who} in a bad year; its interest costs {drag:.2%} "
-                f"of its value a year in tax here")
-    return "keeps the money invested in this account"
+        who = "all your money" if whole or near is None else near["label"]
+        return f"Lowers the loss of {who} in a bad year. {_drag_text('interest', drag)}"
+    return "Keeps the money invested in this account."
 
 
 def contribution_plan(hh: Household, assets: list[Asset], after: dict[int, float]

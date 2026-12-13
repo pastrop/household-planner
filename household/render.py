@@ -61,31 +61,35 @@ def fund_yield_lines(rows: list[dict[str, Any]], treasury: dict[str, Any]) -> li
         return out + [treasury["note"], ""]
     sp = treasury.get("corporate_spread")
     by_years = [v for _, v in treasury.get("corporate_spreads") or []]
-    paid = (f"{pct(min(by_years), digits=2)} to {pct(max(by_years), digits=2)} more than "
-            f"Treasuries on {day_text(treasury.get('spread_as_of'))}, depending on their "
-            "years to maturity (ICE BofA US Corporate indexes" if by_years else
-            f"{pct(sp, digits=2)} more than Treasuries on "
-            f"{day_text(treasury.get('spread_as_of'))} (ICE BofA US Corporate Index")
-    out.append("Each fund earns today's market yield, before tax. What it paid over the past "
-               "year (Yahoo's figure) is shown beside it: when interest rates move, past "
-               "payouts lag behind, and they leave out what a fund's bonds gain as they near "
-               f"maturity. Treasury yields of {day_text(treasury['as_of'])}, from the US "
-               "Treasury"
-               + (f"; corporate bonds paid {paid}, from FRED)." if sp is not None else
-                  ". What corporate bonds pay more than Treasuries couldn't be downloaded "
-                  "from FRED, so funds that hold corporate bonds come out a little low."))
-    out += ["", "| Fund | Earns a year | How | Paid over the past year (Yahoo) |",
+    on = day_text(treasury.get("spread_as_of"))
+    corporate = (f" On {on}, corporate bonds yielded {pct(min(by_years), digits=2)} to "
+                 f"{pct(max(by_years), digits=2)} more than Treasuries that mature at the same "
+                 f"time (ICE BofA US Corporate indexes, from FRED)." if by_years else
+                 f" On {on}, corporate bonds yielded {pct(sp, digits=2)} more than Treasuries "
+                 f"(ICE BofA US Corporate Index, from FRED)." if sp is not None else
+                 " The extra yield of corporate bonds over Treasuries couldn't be downloaded "
+                 "from FRED, so the funds that hold corporate bonds are expected to earn a "
+                 "little less than they should.")
+    out.append("The planner expects each cash and bond fund to earn what its bonds yield "
+               "today, before tax. The table shows how that is worked out and, for "
+               "comparison, what the fund paid out over the past year (Yahoo's figure). Past "
+               "payouts trail behind when interest rates move, and they leave out what a "
+               "fund's bonds gain in price as they come closer to maturity. The Treasury "
+               f"yields are the US Treasury's for {day_text(treasury['as_of'])}." + corporate)
+    out += ["", "| Fund | Expected to earn a year | How it is worked out | "
+                "Paid out over the past year (Yahoo) |",
             "|---|---:|---|---:|"]
     for r in rows:
         if r["source"] == "today's rates":
             how = r["basis"]
         elif r["source"] == "your file":
-            how = "your setting (yearly_yield in the household file)"
+            how = "Your setting: \"yearly_yield\" in your household file."
         elif r["source"] == "Yahoo":
-            how = ("what it paid over the past year: Treasury yields don't describe "
-                   + (f"{r['category']} funds" if r["category"] else "this fund"))
+            how = ("What it paid out over the past year, because Treasury yields don't "
+                   "describe " + (f"{r['category']} funds." if r["category"] else
+                                  "this fund."))
         else:
-            how = "a ballpark figure: Yahoo has none"
+            how = "A rough figure, because Yahoo has none for this fund."
         out.append(f"| {r['symbol']} | {pct(r['yield'], digits=2)} | {how} | "
                    f"{pct(r['yahoo'], digits=2) if r['yahoo'] is not None else '—'} |")
     return out + [""]

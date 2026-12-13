@@ -138,10 +138,21 @@ def test_example_other_stock_returns(example):
 def test_example_report(example, tmp_path):
     text = plan_report.markdown(example)
     assert "| Sell | BND | 2021-08-02 | 625 | $50,000 | -$6,000 |" in text
-    assert "Tax due now: **-$870**" in text
+    assert ("- **Trades:** 6 trades in 3 accounts, which save $870 of tax this year, because "
+            "the losses sold are larger than the gains.") in text
     assert "2008 -32.2% → -15.0%" in text
-    assert "Check VBTLX in 401(k) before buying it" in text
-    assert "$2,000 to VBTLX (now it goes to VFIAX)" in text
+    assert "Check VBTLX in 401(k) before you buy it" in text
+    # whole sentences: the tax, the accounts' headings, the rows marked "(yours)"
+    assert ("- **Sales in taxable accounts:** $0 of gains and $6,000 of losses, so a net loss "
+            "of $6,000.") in text
+    assert ("- **Tax saved now: $870.** The net loss lowers this year's other taxable income "
+            "by $3,000, which saves $870 at your income tax rate of 29%.") in text
+    assert "### 401(k), a traditional account: tax is due when you withdraw" in text
+    assert "| 7% (yours) | 40.2% |" in text and "this plan" not in text
+    assert ("  - Money doesn't move between accounts: each account's total stays the "
+            "same.") in text
+    assert ("- **401(k):** put all of the $2,000 you add each month into VBTLX. Now it all "
+            "goes into VFIAX.") in text
     md, js = render.write(example, str(tmp_path), "household_plan", text)
     with open(js) as f:
         assert json.load(f)["tax_now"] == pytest.approx(-870)
@@ -193,7 +204,7 @@ def test_tax_budget(market):
     assert alt[None]["within"] and alt[None]["tax_now"] > 5000
     text = plan_report.markdown(res)
     assert "can't be met with these rules" in text
-    assert "## Tax limits side by side" in text
+    assert "## Other limits on the tax due now" in text
 
 
 def test_company_cap(market):
@@ -216,7 +227,7 @@ def test_holding_without_purchases_is_not_sold(market):
     res = plan(hh, market)
     assert not [t for t in res["trades"] if t["account"] == "Taxable"]
     assert [x["symbol"] for x in res["left_as_is"]] == ["VOO"]
-    assert "no purchases listed" in res["left_as_is"][0]["why"]
+    assert "lists no purchases for it" in res["left_as_is"][0]["why"]
 
 
 def test_cli_plan(tmp_path, market, monkeypatch, capsys):
@@ -224,8 +235,9 @@ def test_cli_plan(tmp_path, market, monkeypatch, capsys):
     monkeypatch.setattr(classify, "near_copy_chains", lambda: th.CHAINS)
     assert cli.main(["plan", th.EXAMPLE, "--out", str(tmp_path), "--no-whatif"]) == 0
     out = capsys.readouterr().out
-    assert "6 trades. Tax due now -$870; yearly tax $1,571 -> $1,081." in out
-    assert "2008: -32.2% -> -15.0%" in out
+    assert "The plan has 6 trades, which save $870 of tax this year." in out
+    assert "Yearly tax on dividends and interest: $1,571 now, $1,081 after the trades." in out
+    assert f"  2008  {'-32.2%':>19}{'-15.0%':>19}" in out
     assert (tmp_path / "household_plan.md").exists()
     assert json.loads((tmp_path / "household_plan.json").read_text())["trades"]
 
@@ -268,8 +280,9 @@ def test_option_income_fund_does_not_stand_in_for_the_sp500_fund(market):
     assert "SPYM" in buys(res, "Taxable") and "JEPI" not in buys(res)
     (t,) = [t for t in res["trades"] if t["symbol"] == "JEPI"]
     assert t["action"] == "sell" and t["reason"] == (
-        "its payouts are taxed every year: after tax it grows about 4.7% a year here, "
-        "against 6.8% for SPYM; $800 of tax on a long-term gain of $4,000")
+        "Its dividends are taxed every year, so after tax it is expected to grow about 4.7% a "
+        "year in this account, while SPYM is expected to grow 6.8%. The sale costs $800 of tax "
+        "on a long-term gain of $4,000.")
 
 
 def test_international_share_stays_where_you_set_it(market):
@@ -278,8 +291,9 @@ def test_international_share_stays_where_you_set_it(market):
     assert .25 - 1e-3 <= res["international"]["after"] <= .35 + 1e-3
     half = plan(two_accounts(jepi(110_000), ROTH_VOO, {"international_share": .5}), market)
     assert .45 - 1e-3 <= half["international"]["after"] <= .55 + 1e-3
-    assert "International stocks, as a share of your stocks:** 0.0% → 25.0%" in \
-        plan_report.markdown(res)
+    assert ("International stocks:** 0.0% of your stocks now, 25.0% after the trades. The plan "
+            "keeps this share between 25% and 35%: the 30% you set, give or take 5 percentage "
+            "points.") in plan_report.markdown(res)
 
 
 def test_international_share_stays_near_today_unless_you_set_it(market):
@@ -336,7 +350,8 @@ def test_employer_plan_without_menu_buys_only_its_own_funds(market):
     # an IRA without a menu still gets the core funds
     assert "IDEV" in buys(res, "IRA") and buys(res, "IRA") <= set(planner.CORE_FALLBACK.values())
     assert res["menu_missing"] == [{"account": "Work 401k", "funds": ["VFIAX", "VMFXX"]}]
-    assert "**Work 401k has no funds_available_to_buy in the household file**" in plan_report.markdown(res)
+    assert ("**Work 401k can only buy the funds it holds now (VFIAX and VMFXX)**, because your "
+            "household file doesn't list the funds it offers.") in plan_report.markdown(res)
 
 
 def test_plan_needs_your_loss_limit(market, tmp_path, monkeypatch, capsys):
@@ -394,7 +409,7 @@ def test_other_loss_limits(example):
     assert mine["tax_now"] == pytest.approx(example["tax_now"])
     text = plan_report.markdown(example)
     assert "| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | -$870 |" in text
-    assert "Expected gain a year on your money:** $54,419 → $45,140" in text
+    assert "Expected gain:** $54,419 a year now, $45,140 after the trades." in text
 
 
 def test_limit_between_the_table_rows(market):
@@ -410,8 +425,9 @@ def test_sold_for_its_past_losses_and_keep(market):
     cash = [{"symbol": "VUSXX", "shares": 100000}]
     res = plan(two_accounts(cash, roth_aapl), market)
     (t,) = [t for t in res["trades"] if t["symbol"] == "AAPL"]
-    assert t["reason"].startswith("fell 57% in 2008, against 37% for SPYM: without it the "
-                                  "household can hold more stocks within the loss limit")
+    assert t["reason"].startswith(
+        "AAPL fell 57% in 2008, while SPYM fell 37%. Selling it lets the plan hold more of "
+        "other stocks within your 15% limit for all your accounts together.")
     assert 'list it under "holdings_to_keep"' in t["reason"]
     kept = plan(two_accounts(cash, roth_aapl, keep=[
         {"account": "Roth", "symbol": "AAPL", "at_least": 100_000}]), market)
@@ -444,7 +460,7 @@ def test_cash_in_the_account_is_spent_not_traded(market):
     assert "| Sell | CASH |" not in text
     assert "The purchases also use the $25,000 of cash already in this account." in text
     n = len(plan_report.real_trades(res["trades"]))
-    assert n == len(res["trades"]) - 1 and f"- **{n} trades in 2 accounts.**" in text
+    assert n == len(res["trades"]) - 1 and f"- **Trades:** {n} trades in 2 accounts," in text
 
 
 # --------------------------------------------------------------------------
@@ -487,7 +503,8 @@ def test_a_sale_the_loss_limit_needs(market):
     cash = next(v for v in res["sale_values"] if v["symbol"] == "VUSXX")
     assert cash["worth"] >= 1000 and not cash["needed_for"]
     assert "| Taxable | VOO |" in plan_report.markdown(res)
-    assert "| needed for your loss limit |" in plan_report.markdown(res)
+    assert ("| Not worked out: the sale is needed to keep all your accounts together within "
+            "your 15% loss limit. |") in plan_report.markdown(res)
 
 
 def test_a_sale_whose_plan_without_it_cant_be_solved(market):
@@ -516,8 +533,8 @@ def test_a_sale_whose_plan_without_it_cant_be_solved(market):
     v = row(infeasible=False, cap=.1)
     assert (v["needed_for"], v["worth"], v["unsolved"]) == (None, None, True)
     text = plan_report.markdown({**res, "sale_values": [v]})
-    assert ("| Taxable | VOO | $150,000 | $0 | unknown: the solver couldn't finish the "
-            "plan that keeps it |") in text
+    assert ("| Taxable | VOO | $150,000 | $0 | Unknown: the solver couldn't finish the "
+            "plan that keeps this holding. |") in text
 
 
 def test_why_cash_goes_into_stocks(market, example):
@@ -529,6 +546,11 @@ def test_why_cash_goes_into_stocks(market, example):
             "year, while VUSXX paid 4.10% over the past year. Your 15% loss limit decides how "
             "much moves: with ") in text
     assert "If stocks returned 5% a year instead of 7%, the plan would put" in text
+    (cash,) = [t for t in res["trades"] if t["symbol"] == "VUSXX"]
+    assert cash["reason"] == ("VUSXX is cash. The money pays for the SPYM and AGG bought in "
+                              "this account.")
+    assert ("- **No sale in your taxable accounts has a gain or a loss**, so no tax is due "
+            "now.") in text
     # the example sells stocks: no such line
     assert "Why money moves from cash to stocks" not in plan_report.markdown(example)
 
@@ -572,14 +594,16 @@ def test_plan_asks_for_the_loss_limit(market, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     for row in ("     5%   20.0%", "    10%   29.7%", "    20%   52.9%"):
         assert row in out
-    assert "<- household file" in out and "Planning with a 15% loss limit" in out
-    assert "6 trades. Tax due now -$870" in out
+    assert "<- household file" in out and (
+        "Planning with these loss limits: 15% for all your accounts together." in out)
+    assert "The plan has 6 trades, which save $870 of tax this year." in out
 
     # a wrong answer is asked again; 12.5 means 12.5%
     answers[:] = ["", "abc", "12.5"]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
-    assert "Type a number between 0 and 100" in out and "Planning with a 12.5% loss limit" in out
+    assert "Type a number between 0 and 100" in out
+    assert "Planning with these loss limits: 12.5% for all your accounts together." in out
     assert json.loads((tmp_path / "household_plan.json").read_text())["limit"] == .125
 
     # --limit skips the question
@@ -590,7 +614,7 @@ def test_plan_asks_for_the_loss_limit(market, tmp_path, monkeypatch, capsys):
     # no answer: nothing planned
     answers[:] = []
     assert cli.main(args) == 1
-    assert "No loss limit given; nothing planned." in capsys.readouterr().err
+    assert "You gave no loss limit, so nothing was planned." in capsys.readouterr().err
 
 
 def test_plan_asks_when_the_file_has_no_limit(market, tmp_path, monkeypatch, capsys):
@@ -649,8 +673,8 @@ def test_the_taxable_accounts_have_a_limit_of_their_own(market, soon):
     # the IRA holds more of the stocks; the household gives up a little expected gain
     assert soon["expected_gain"]["after"] < pool["expected_gain"]["after"]
     (agg,) = [t for t in soon["trades"] if (t["account"], t["symbol"]) == ("Brokerage", "AGG")]
-    assert agg["reason"] == ("keeps Brokerage within its own 15% limit; its interest costs "
-                             "1.22% of its value a year in tax here")
+    assert agg["reason"] == ("Keeps Brokerage within its 15% limit. Holding it here costs 1.22% "
+                             "of its value a year in tax on its interest.")
 
 
 def test_the_report_shows_each_group(soon):
@@ -667,9 +691,10 @@ def test_the_report_shows_each_group(soon):
             "all your money together.") in text
     # losses by group: Brokerage, then the IRA
     assert "| 2022 | +0.9% | -13.1% | +0.9% | -15.7% |" in text
-    # other loss limits: Brokerage follows each row's
+    # other loss limits: Brokerage's limit follows each row's
     assert "| 5% | 21.5% | -5.0% (2008) | -$19,200 | -5.0% (2008) | $17,352 | $0 |" in text
-    assert "Brokerage follows each row's limit, as its own limit follows yours." in text
+    assert ("The limit for Brokerage is the row's limit in every row, because it follows the "
+            "limit for all your accounts together.") in text
     # other limits for Brokerage, the household at 15%
     # no row sells or owes tax: those columns are left out
     assert ("| Limit for Brokerage | Its money in stocks | Its worst past year | Its loss in "
@@ -756,10 +781,11 @@ def test_a_sale_the_limit_of_their_own_needs(market):
     res = plan(hh, market)
     (t,) = [t for t in res["trades"] if t["symbol"] == "VOO"]
     assert t["action"] == "sell" and t["reason"].startswith(
-        "fell 37% in 2008: selling it keeps Brokerage within its own 15% limit")
+        "VOO fell 37% in 2008. Selling it keeps Brokerage within its 15% limit.")
     v = next(v for v in res["sale_values"] if v["symbol"] == "VOO")
     assert v["worth"] is None and v["needed_for"] == "the limit for Brokerage"
-    assert "| needed for your limit for Brokerage |" in plan_report.markdown(res)
+    assert ("| Not worked out: the sale is needed to keep Brokerage within its 15% limit. |"
+            in plan_report.markdown(res))
 
 
 def test_a_sale_that_spares_selling_another_holding(market):
@@ -786,7 +812,7 @@ def test_a_sale_that_spares_selling_another_holding(market):
         ("Brokerage", "JEPI", 2500)]
     assert "JEPI" not in {t["symbol"] for t in res["trades"]}
     text = plan_report.markdown(res)
-    assert "| Worth over 10 years | If kept, the plan sells instead |" in text
+    assert "| Worth over 10 years | If you keep it, the plan sells instead |" in text
     assert f"| {render.money(v['worth'])} | Brokerage JEPI ($2,500) |" in text
     assert "so a sale worth less than $1,000 can still be made" in text
 
@@ -902,15 +928,17 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert out.count("Reading prices and fund data") == 1
     assert "Brokerage is your taxable account. With only the" in out
     assert "<- the household's limit" in out
-    assert "Planning with a 15% loss limit, Brokerage 15% on its own" in out
-    assert "Brokerage on its own: 2008 +2.8% -> -15.0%" in out
+    assert ("Planning with these loss limits: 15% for all your accounts together and 15% for "
+            "Brokerage.") in out
+    assert "Return of its money in past bad years:" in out
+    assert f"  2008  {'+2.8%':>19}{'-15.0%':>19}" in out
     assert (saved()["limit"], saved()["set"]) == (.15, False)
 
     # none: shown, not limited
     answers[:] = ["", "", "", "none"]
     assert cli.main(args) == 0
-    assert "Planning with a 15% loss limit, Brokerage with no limit of its own" in \
-        capsys.readouterr().out
+    assert ("Planning with these loss limits: 15% for all your accounts together and none of "
+            "its own for Brokerage.") in capsys.readouterr().out
     assert (saved()["limit"], saved()["set"]) == (None, True)
 
     # a wrong answer is asked again
@@ -930,13 +958,14 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert cli.main(args + ["--limit", "15"]) == 0
     out = capsys.readouterr().out
     assert out.count("Reading prices and fund data") == 1
-    assert "Planning with a 15% loss limit, Brokerage 10% on its own" in out
+    assert ("Planning with these loss limits: 15% for all your accounts together and 10% for "
+            "Brokerage.") in out
     assert saved()["limit"] == .1
 
     # no answer: nothing planned
     answers[:] = ["", "", ""]
     assert cli.main(args) == 1
-    assert "No limit given for your taxable accounts; nothing planned." in \
+    assert "You gave no limit for your taxable accounts, so nothing was planned." in \
         capsys.readouterr().err
 
 
@@ -976,10 +1005,10 @@ def test_each_group_has_its_own_limit_and_the_household_none(separate):
     assert [x["limit"] for x in res["near_table"]] == [.01, .02, .03, .04, .05, None]
     assert not any(x["household"] for x in res["near_table"])
     (agg,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "AGG")]
-    assert agg["reason"] == "keeps IRA within its own 15% limit"
+    assert agg["reason"] == "Keeps IRA within its 15% limit."
     (spym,) = [t for t in res["trades"] if (t["account"], t["symbol"]) == ("IRA", "SPYM")]
-    assert spym["reason"] == ("uses the room left under the 15% limit for IRA, at no tax "
-                              "cost in this account")
+    assert spym["reason"] == ("Puts more of the money in stocks, as far as the 15% limit for "
+                              "IRA allows. Dividends aren't taxed in this account.")
 
 
 def test_one_groups_limit_doesnt_move_the_other(market, separate):
@@ -1007,19 +1036,21 @@ def test_the_report_without_a_household_limit(separate):
     assert ". There is no limit for all your accounts together." in text
     assert ("- **IRA:** 0.0% in stocks now, 50.7% after the trades. Return in past bad years, "
             "now → after the trades: 2008 +2.8% → -15.0%") in text
-    assert "| Year | Before | After |\n|---|---:|---:|\n" in text     # no verdict column
+    assert ("| Year | Before the trades | After the trades |\n|---|---:|---:|\n"
+            in text)                                         # no verdict column
     assert "| Year | IRA: before | after | Brokerage: before | after |" in text
     assert "## Other loss limits" not in text
     assert "## Other limits for IRA" in text and "## Other limits for Brokerage" in text
     assert "| 15% (yours) | 50.7% | -15.0% (2008) |" in text
     assert ('or change "max_loss_in_one_year_retirement_accounts" in the settings of your '
             'household file ("none" means no limit of its own).') in text
-    assert "(see Other limits for IRA and Other limits for Brokerage)" in text
+    assert (': see the tables "Other limits for IRA" and "Other limits for Brokerage".'
+            in text)
     assert ("Your loss limits decide how much moves. With 50.7% of its money in stocks, IRA "
             "would have lost 15.0% in 2008; its limit is 15%. With 12.3% of its money in "
             "stocks, Brokerage would have lost 1.9% in 2022; its limit is 2%.") in text
-    assert ("each year's loss stays within its limit: for IRA on its own (15%) and for "
-            "Brokerage on its own (2%)") in text
+    assert ("In each past bad year, the loss stays within your limits: 15% for IRA and 2% for "
+            "Brokerage.") in text
 
 
 def test_an_account_with_no_limit_at_all(market):
@@ -1029,7 +1060,7 @@ def test_an_account_with_no_limit_at_all(market):
     assert res["no_limit_accounts"] == ["IRA"]
     assert buys(res, "IRA") == {"SPYM"}
     (spym,) = [t for t in res["trades"] if (t["account"], t["action"]) == ("IRA", "buy")]
-    assert spym["reason"].startswith("this account has no loss limit")
+    assert spym["reason"].startswith("This account has no loss limit")
     assert ("- IRA: no limit at all, so the plan puts it where it is expected to grow the "
             "most.\n") in plan_report.markdown(res)
     # "none" for the retirement accounts: the same plan, and their table to choose from
@@ -1060,8 +1091,9 @@ def test_a_retirement_limit_beside_the_household_limit(market, soon):
     assert all(x["retirement"]["worst"] >= -.12 - 1e-6 for x in res["limit_table"])
     text = plan_report.markdown(res)
     assert "IRA keeps its own limit of 12% in every row." in text
-    assert "| Loss limit | Your money in stocks | Worst past year | Loss in that year | " \
-           "IRA: worst year | Brokerage: worst year |" in text
+    assert ("| Limit for all your accounts | Your money in stocks | Your worst past year | "
+            "Your loss in that year | Worst past year for IRA | Worst past year for Brokerage "
+            "|") in text
     assert ("Each row is the plan worked out again with a different limit for IRA; "
             "everything else stays the same, including the 15% limit for all your accounts "
             "together. A lower limit keeps more of its money in bonds and cash.") in text
@@ -1151,17 +1183,17 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
     assert "IRA is your retirement account: money for later" in out
     assert "    15%   50.8%" in out and "<- household file" in out
     assert "Brokerage is your taxable account: money you may need within a few years" in out
-    assert "Planning with no limit for all accounts together, IRA 15% on its own, " \
-           "Brokerage 2% on its own" in out
-    assert "IRA on its own: 2008 +2.8% -> -15.0%" in out
+    assert ("Planning with these loss limits: none for all your accounts together, 15% for IRA "
+            "and 2% for Brokerage.") in out
+    assert "\nIRA: " in out and f"  2008  {'+2.8%':>19}{'-15.0%':>19}" in out
     assert (saved()["limit"], saved()["retirement"]["limit"], saved()["near"]["limit"]) == (
         None, .15, .02)
 
     # answers: 20% for the IRA, none for Brokerage
     answers[:] = ["", "20", "", "none"]
     assert cli.main(args) == 0
-    assert "Planning with no limit for all accounts together, IRA 20% on its own, " \
-           "Brokerage with no limit of its own" in capsys.readouterr().out
+    assert ("Planning with these loss limits: none for all your accounts together, 20% for IRA "
+            "and none of its own for Brokerage.") in capsys.readouterr().out
     assert (saved()["retirement"]["limit"], saved()["near"]["limit"]) == (.2, None)
 
     # --retirement-limit skips its question, not the next one
@@ -1175,7 +1207,7 @@ def test_plan_asks_for_the_retirement_limit(market, tmp_path, monkeypatch, capsy
     # no answer: nothing planned
     answers[:] = []
     assert cli.main(args) == 1
-    assert "No limit given for your retirement accounts; nothing planned." in \
+    assert "You gave no limit for your retirement accounts, so nothing was planned." in \
         capsys.readouterr().err
 
 
@@ -1202,13 +1234,13 @@ def test_none_for_all_accounts_asks_for_each_groups_limit(market, tmp_path, monk
     assert prompts[3] == ("\nLoss limit for IRA: none (the default).\nPress Enter to keep "
                           "it, or type another for this run, for example 15 for 15%,\nor "
                           "none for no limit of its own: ")
-    assert "Planning with no limit for all accounts together, IRA 12% on its own, " \
-           "Brokerage with no limit of its own" in out
+    assert ("Planning with these loss limits: none for all your accounts together, 12% for IRA "
+            "and none of its own for Brokerage.") in out
     # the same from the command line
     assert cli.main(["plan", str(path), "--out", str(tmp_path), "--no-whatif", "--limit",
                      "none", "--retirement-limit", "12", "--near-limit", "4"]) == 0
-    assert "Planning with no limit for all accounts together, IRA 12% on its own, " \
-           "Brokerage 4% on its own" in capsys.readouterr().out
+    assert ("Planning with these loss limits: none for all your accounts together, 12% for IRA "
+            "and 4% for Brokerage.") in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------

@@ -526,8 +526,9 @@ The report goes next to the input file as `household_plan.md` and
   limit;
 - what each sale is worth: the expected gain it adds over 10 years, after the
   yearly tax, less the tax due now, compared with the best plan that keeps the
-  holding; or "needed for your loss limit" (or the limit for your retirement
-  or taxable accounts) when no plan that keeps it is within the limit. When keeping it
+  holding; or "Not worked out: the sale is needed to keep all your accounts
+  together within your 15% loss limit" (or the limit for your retirement or
+  taxable accounts) when no plan that keeps it is within the limit. When keeping it
   would mean selling another holding instead, the report names that holding:
   the other sale counts $1,000 too, so such a sale can be worth less than
   $1,000 and still be made;
@@ -535,7 +536,7 @@ The report goes next to the input file as `household_plan.md` and
   a year against what the cash fund earns at today's rates (4.38% for VUSXX on
   9 December 2026), the loss limit sets how much, and the share in stocks if
   stocks returned 5% instead;
-- the expected gain a year on your money, before and after;
+- the expected gain a year, now and after the trades;
 - the plan again at other loss limits (by default 5% to 20% in steps of 5%,
   and yours): stocks, the loss in the worst past year in percent and dollars,
   the expected gain a year and the tax due now (only with a limit for all
@@ -601,7 +602,7 @@ may lower the stocks a little more):
 Loss limit for all your accounts together: 15% (from your household file).
 Press Enter to keep it, or type another for this run, for example 10 for 10%,
 or none to give your retirement and taxable accounts a limit each instead: 12.5
-Planning with a 12.5% loss limit ...
+Planning with these loss limits: 12.5% for all your accounts together. ...
 ```
 
 Enter keeps the file's limit, and so does Enter at the question about which
@@ -645,7 +646,7 @@ itself as the plan had to be for what-if's daily data; your own row is the
 plan itself, after rounding, with the same numbers as the report's summary.
 For the same household (fixed data, $869,500 of your money):
 
-| Loss limit | Your money in stocks | Worst past year | Loss in that year | Expected gain a year | Tax due now |
+| Limit for all your accounts | Your money in stocks | Your worst past year | Your loss in that year | Expected gain a year | Tax due now |
 |---|---:|---:|---:|---:|---:|
 | 5% | 20.0% | −5.0% (2008) | −$43,475 | $38,149 | $18,909 |
 | 10% | 29.7% | −10.0% (2022) | −$86,950 | $41,595 | $5,957 |
@@ -785,8 +786,9 @@ or none for no limit of its own:
 The IRA is $284,000 of your money, after the 29% withdrawal tax. Each 5
 points of its limit adds $900 to $1,250 a year of expected gain, and $14,200
 to what it would lose in a year like 2008. The taxable account's questions
-follow, with a table from 1% to 5% and none, and then "Planning with no limit for all
-accounts together, IRA 15% on its own, Brokerage 2% on its own". With these
+follow, with a table from 1% to 5% and none, and then "Planning with these loss
+limits: none for all your accounts together, 15% for IRA and 2% for Brokerage."
+With these
 two limits the IRA's trades are the same whether Brokerage's limit is 1%, 2%,
 5% or none: only Brokerage's trades change.
 
@@ -848,7 +850,7 @@ The plan at these limits for Brokerage, the household at 15% (calendar years onl
 Loss limit for Brokerage: 15%, the same as for all your accounts together.
 Press Enter to keep it, or type another for this run, for example 10 for 10%,
 or none for no limit of its own: 10
-Planning with a 15% loss limit, Brokerage 10% on its own ...
+Planning with these loss limits: 15% for all your accounts together and 10% for Brokerage. ...
 ```
 
 The table goes from 1% to 5% in steps of 1% (or the limits you chose when

@@ -365,32 +365,36 @@ def _pct(x: float) -> str:
 def fund_yield(terms: Terms, rates: Rates, *, inflation: float,
                fee: float | None) -> tuple[float, str] | None:
     """What a fund earns a year at today's yields, before tax, and how that was worked
-    out, e.g. "8.5-year Treasury 4.89% + 25% in corporate bonds × 0.95% more − 0.03%
-    fee".  None if the curve it needs is missing."""
+    out, e.g. "4.89% (the 8.5-year Treasury yield) + 25% × 0.95% (its 25% in corporate
+    bonds, which yield that much more than Treasuries) − 0.03% (the fund's fee)".  None
+    if the curve it needs is missing."""
     real = terms.curve == "real"
     base = rates.real_at(terms.years) if real else rates.nominal_at(terms.years)
     if base is None:
         return None
     if real and terms.years < rates.real[0][0]:
         # the Treasury publishes inflation-protected yields from 5 years
-        text = (f"{_term_text(rates.real[0][0], 'real')} {_pct(base)} (the shortest the "
-                f"Treasury publishes)")
+        text = (f"{_pct(base)} (the {_term_text(rates.real[0][0], 'real')} yield, the "
+                f"shortest the Treasury publishes)")
     else:
-        text = f"{_term_text(terms.years, terms.curve)} {_pct(base)}"
+        text = f"{_pct(base)} (the {_term_text(terms.years, terms.curve)} yield)"
     value = base
     if real:
         value += inflation
-        text += f" + your {_pct(inflation)} expected inflation"
+        text += f" + {_pct(inflation)} (your expected inflation)"
     spread = rates.corporate_at(terms.years) if terms.corporate > 0 else None
     if spread is not None:
         value += terms.corporate * spread
-        text += f" + {terms.corporate:.0%} in corporate bonds × {_pct(spread)} more"
+        text += (f" + {_pct(spread)} (its corporate bonds yield that much more than "
+                 f"Treasuries)" if terms.corporate >= 1 else
+                 f" + {terms.corporate:.0%} × {_pct(spread)} (its {terms.corporate:.0%} in "
+                 f"corporate bonds, which yield that much more than Treasuries)")
     if fee:
         value -= fee
-        text += f" − {_pct(fee)} fee"
+        text += f" − {_pct(fee)} (the fund's fee)"
     elif fee is None:
-        text += " (fee not on Yahoo)"
+        text += "; Yahoo doesn't give the fund's fee, so none is taken off"
     if terms.corporate > 0 and spread is None:
-        text += (f" (left out: the extra yield of its {terms.corporate:.0%} in corporate "
-                 f"bonds, which couldn't be downloaded)")
+        text += (f"; the extra yield of its {terms.corporate:.0%} in corporate bonds is left "
+                 f"out, because it couldn't be downloaded")
     return value, text
