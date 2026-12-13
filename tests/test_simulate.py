@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -366,35 +367,48 @@ def test_the_report_shows_the_simulation(simulated):
     assert text.index("## If stocks return 5% or 9% a year instead of 7%") < text.index(head)
     sec = text[text.index(head):]
     sec = sec[:sec.index("\n## ", 1)] if "\n## " in sec[1:] else sec
-    assert "built from the real years 1960-2019" in sec
+    # one paragraph on how the paths are made, before the columns
+    assert ("**How the paths are made.** The simulation makes 10,000 possible 10-year futures, "
+            "called paths, out of the actual years 1960-2019.") in sec
+    assert sec.index("**How the paths are made.**") < sec.index("### The stock returns tried")
+    assert ("To give a column its rate, every year's stock growth on every path is multiplied "
+            "by the same number") in sec
     # the two 7% columns, told apart
-    assert "| Column | Yearly growth over a typical 10 years | Average single year |" in sec
+    assert "| Column | Yearly growth over 10 years, middle path | Average single year |" in sec
     assert ("- **Planner's 7% (average year):** the planner's stock return, used the way the "
-            "planner uses it: as the average single year. A typical 10 years then grows only "
+            "planner uses it: as the average single year. The middle path then grows only "
             ) in sec
-    assert "- **7%, 12% and 15%:** a typical 10 years grows this much a year." in sec
+    assert "- **7%, 12% and 15%:** the middle path grows this much a year." in sec
+    assert ("- **History:** the S&P 500's actual returns, year by year, with dividends. Over "
+            "the whole of 1960-2019, the S&P 500 grew") in sec
     assert "### All your accounts at other limits" in sec
     assert "### Brokerage at other limits" in sec
     assert ("| Limit | In stocks | Planner's 7% (average year) | 7% | History | 12% | 15% | "
             "4% to 14% |" in sec)
-    assert "| 15% (yours) |" in sec and "your plan" in sec
-    assert ("**After 10 years: the middle result.** Each cell shows how much more (+) or "
-            "less (-) money you would have with that row's limit than with your plan, with "
-            "stocks growing as in that column.") in sec
-    assert ("The percentage in brackets is how many of the paths end with less money than "
-            "your plan.") in sec
-    assert "**After 10 years: a bad and a good result.**" in sec
-    assert "only 1 path in 10 ends worse" in sec
+    # your plan's row shows its money in dollars, not "your plan"
+    assert re.search(r"\| 15% \(yours\) \| [\d.]+% \| \$[\d,]+ \| \$[\d,]+ \|", sec)
+    assert re.search(r"\| 15% \(yours\) \| \$[\d,]+ / \$[\d,]+ \|", sec)
+    assert "your plan |" not in sec
+    assert ("**After 10 years: the middle result.** On each of the 10,000 paths, each plan ends "
+            "with some amount of money. Line the paths up from the least money to the most, and "
+            "the middle result is the one in the middle") in sec
+    assert re.search(r"Your plan starts at \$[\d,]+: your money after the trades and their "
+                     r"tax\.", sec)
+    assert ("In brackets: the share of the paths on which that row's plan ends with less money "
+            "than your plan.") in sec
+    assert "**After 10 years: a bad result and a good result.**" in sec
+    assert ("They are not the worst and the best paths: 8 paths in 10 end between the two."
+            in sec)
     assert "**The biggest drop within 10 years.**" in sec
-    assert 'from the table "Other limits for Brokerage".' in sec
-    assert "the T-bill rate of each past year drawn" in sec
-    assert "share of paths" not in sec
+    assert 'from the table "Other limits for Brokerage", to compare with.' in sec
+    assert "after that the Treasury bill rate of the past year the path is in" in sec
     assert "AGG's own yearly returns" not in sec or "AGG's own yearly returns for" in sec
-    assert "### How the paths were made, and what they leave out" in sec
-    assert ("For each column, every year's growth is multiplied by the same number, chosen to "
-            "give that column's rate.") in sec
+    assert "### More about the paths, and what they leave out" in sec
     assert "- **Drops:** the simulated paths drop further than real decades did." in sec
     assert "stock_returns_to_simulate" in sec
+    for old in ("share of paths", "typical", "stretch", "real years", "their money",
+                "its money"):
+        assert old not in sec, old
 
 
 def test_no_history_no_simulation(soon, hmarket):  # noqa: F811

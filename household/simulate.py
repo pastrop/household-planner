@@ -7,7 +7,7 @@ years. It also measures the biggest fall of the group's money along the way.
 
 - Paths: runs of consecutive years from Damodaran's yearly table since 1928
   (history.py). After each year a run ends with a chance of 1 in 5, so runs average
-  5 years and stretches like 1929-1932 and 2000-2002 stay together. After the last
+  5 years and periods like 1929-1932 and 2000-2002 stay together. After the last
   year a run goes on at the first, so every year is equally likely. Every row uses
   the same paths, so rows differ only by their holdings.
 - Stocks: every holding that isn't cash or bonds follows the S&P 500. Each column
@@ -106,6 +106,13 @@ def _falls(v: np.ndarray) -> dict[str, float]:
             "one_in_100_share": float(np.percentile(share, 99))}
 
 
+def _spread(v: np.ndarray) -> dict[str, float]:
+    """A plan's own money in each path: the middle, a bad (1 in 10 is worse) and a
+    good (1 in 10 is better) result."""
+    return {"median": float(np.median(v)), "bad": float(np.percentile(v, 10)),
+            "good": float(np.percentile(v, 90))}
+
+
 def _against(d: np.ndarray) -> dict[str, float]:
     """A row's money less your plan's, in each path."""
     return {"median": float(np.median(d)), "bad": float(np.percentile(d, 10)),
@@ -113,7 +120,7 @@ def _against(d: np.ndarray) -> dict[str, float]:
 
 
 def _window_falls(stocks: np.ndarray) -> float:
-    """The 1-in-10 biggest fall of the S&P 500 within the real 10-year stretches."""
+    """The 1-in-10 biggest fall of the S&P 500 within the actual 10-year periods."""
     out = []
     for i in range(len(stocks) - YEARS + 1):
         v = np.concatenate([[1.0], np.cumprod(1 + stocks[i:i + YEARS])])
@@ -223,7 +230,7 @@ def simulate(tables: list[dict[str, Any]], assets: list, settings, *, history: H
     out_tables = []
     for t in tables:
         rows = [{"limit": r["limit"], "yours": r["yours"], "vs": {c: {} for c in CASH_CASES},
-                 "falls": {}} for r in t["rows"]]
+                 "money": {c: {} for c in CASH_CASES}, "falls": {}} for r in t["rows"]]
         out_tables.append({"key": t["key"], "label": t["label"], "accounts": t["accounts"],
                            "rows": rows})
     col_info = []
@@ -238,9 +245,13 @@ def simulate(tables: list[dict[str, Any]], assets: list, settings, *, history: H
             k = (1 + c.low + (c.high - c.low) * where_in_range) / (1 + m0)
         stock = (1 + base) * k[:, None] - 1
         key = c.text()
+        grown = np.prod(1 + stock, axis=1)
         col_info.append({"key": key, "kind": c.kind,
                          "label": column_label(c, er.get("stocks", 0.07)),
-                         "middle": _middle(np.prod(1 + stock, axis=1)),
+                         "middle": _middle(grown),
+                         # the yearly growth that 1 path in 10 falls below, and 1 in 10 beats
+                         "low": float(np.percentile(grown, 10) ** (1.0 / YEARS) - 1),
+                         "high": float(np.percentile(grown, 90) ** (1.0 / YEARS) - 1),
                          "average": float(stock.mean())})
         for case in CASH_CASES:
             cash = cash_paths[case]
@@ -259,6 +270,9 @@ def simulate(tables: list[dict[str, Any]], assets: list, settings, *, history: H
                 for i, orow in enumerate(ot["rows"]):
                     orow["vs"][case][key] = {str(hh): _against(whole[i][:, hh] - whole[yours][:, hh])
                                              for hh in HORIZONS}
+                    orow["money"][case][key] = {str(hh): _spread(whole[i][:, hh])
+                                                for hh in HORIZONS}
+                    orow["start"] = float(whole[i][0, 0])     # the same on every path
                     if case == "today":
                         grp = (np.tensordot(dollars[i] * mask, G, axes=(0, 0))
                                - (owed[i] * og if group_taxable else 0.0))

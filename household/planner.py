@@ -889,9 +889,9 @@ def _swap(a: Asset, buys: list[tuple[Asset, float]]) -> Asset | None:
 
 
 def _within(near: dict[str, Any]) -> str:
-    """'Brokerage within its 2% limit'."""
-    their = "its" if len(near["accounts"]) == 1 else "their"
-    return f"{near['label']} within {their} {limit_text(near['limit'])} limit"
+    """'Brokerage within the 2% limit for this account'."""
+    these = "this account" if len(near["accounts"]) == 1 else "these accounts"
+    return f"{near['label']} within the {limit_text(near['limit'])} limit for {these}"
 
 
 def _room_text(group: dict[str, Any] | None, whole: bool, limit: float) -> str | None:
@@ -1000,7 +1000,7 @@ def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
                         f"{_within(near)}. {tax} {_keep_text(a)}")
         parts = []
         if past_limit:
-            parts.append("lowers the loss of all your money in a bad year" if whole
+            parts.append("lowers the loss of all your accounts together in a bad year" if whole
                          else f"lowers the loss of {near['label']} in a bad year")
         if (split is not None and a.rec.split.get("us_stocks", 0.0) >= 0.5
                 and any(b.rec.split.get("intl_stocks", 0.0) >= 0.5 for b, _ in here)):
@@ -1029,12 +1029,13 @@ def reason(t: dict, a: Asset, s, *, here: list[tuple[Asset, float]] = (),
                 f"account: holding it here costs {drag:.2%} of its value a year in tax.")
     if taxfree:
         if room is None:
-            return ("This account has no loss limit, so its money goes where it is expected "
-                    "to grow the most. Dividends and interest aren't taxed in this account.")
+            return ("This account has no loss limit, so the plan invests it where it is "
+                    "expected to grow the most. Dividends and interest aren't taxed in this "
+                    "account.")
         return (f"Puts more of the money in stocks, as far as {room} allows. Dividends aren't "
                 f"taxed in this account.")
     if kind in ("bonds", "cash"):
-        who = "all your money" if whole or near is None else near["label"]
+        who = "all your accounts together" if whole or near is None else near["label"]
         return f"Lowers the loss of {who} in a bad year. {_drag_text('interest', drag)}"
     return "Keeps the money invested in this account."
 
@@ -1793,7 +1794,12 @@ def _view(res: dict[str, Any]) -> dict[str, Any]:
             "daily": {"performed": bool(lf.get("performed")),
                       "worst": lf.get("worst_gross_annual_loss"),
                       "worst_year": lf.get("worst_year"),
-                      "within": lf.get("organic_pass")}}
+                      "within": lf.get("organic_pass"),
+                      # each year's return with daily prices; judged: enough price data
+                      "years": [{"year": p.get("year"),
+                                 "return": p.get("gross_annual_return"),
+                                 "judged": bool(p.get("ok"))}
+                                for p in lf.get("per_year") or []]}}
 
 
 def _account_rows(hh: Household, assets: list[Asset], after: dict[int, float],

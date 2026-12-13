@@ -96,9 +96,9 @@ accounts after the tax due when the money comes out: at 29%, $100,000 in a
 | Field | In the template | What it means |
 |---|---|---|
 | `max_loss_in_one_year_all_accounts` | `"none"` | The most all your accounts together may lose in a calendar year like 2008, 2020 or 2022, counted on your money, such as `"10%"`. `"none"` means no limit for all accounts together: the two limits below set the risk instead, each for its own group of accounts. With a number, the check says whether today's holdings stay within it, and the plan stays within it; `plan` asks for it each time, and Enter keeps this value. |
-| `max_loss_in_one_year_retirement_accounts` | `"10%"` | The same limit for your retirement accounts together, counted on their own money. `"none"` (or leaving the line out) means they have no limit of their own. Plan only; `plan` asks for it when the line is in the file or the all-accounts limit is `"none"`. |
+| `max_loss_in_one_year_retirement_accounts` | `"10%"` | The same limit for your retirement accounts together, counted on the value of those accounts alone. `"none"` (or leaving the line out) means they have no limit of their own. Plan only; `plan` asks for it when the line is in the file or the all-accounts limit is `"none"`. |
 | `retirement_accounts_limit_applies_to` | `"all retirement accounts"` | Which accounts the line above covers: every account that isn't taxable and isn't under the taxable accounts' limit (IRAs, 401(k)s, Roth accounts, HSAs), a list of account names such as `["401(k)"]`, or `[]` for none. Plan only. |
-| `max_loss_in_one_year_taxable_accounts` | `"10%"` | The same limit for your taxable accounts together, counted on their own money. `"none"` means they have no limit of their own. `"same as all accounts"` makes it follow the all-accounts limit, as leaving the line out does. Plan only; `plan` asks for it too. |
+| `max_loss_in_one_year_taxable_accounts` | `"10%"` | The same limit for your taxable accounts together, counted on the value of those accounts alone. `"none"` means they have no limit of their own. `"same as all accounts"` makes it follow the all-accounts limit, as leaving the line out does. Plan only; `plan` asks for it too. |
 | `taxable_accounts_limit_applies_to` | `"all taxable accounts"` | Which accounts the line above covers: every taxable account, a list of account names such as `["Brokerage"]`, or `[]` for none. Plan only. |
 | `loss_limits_to_compare_all_accounts` | `"5% to 20% in steps of 5%"` | The limits in `plan`'s table for all accounts together, shown before it asks for that limit: the lowest, the highest and the step. The table also shows your own limit and none. `plan` asks for these each time, and Enter keeps this value (see "Which limits the tables compare"). Plan only. |
 | `loss_limits_to_compare_retirement_accounts` | `"5% to 30% in steps of 5%"` | The same for the retirement accounts' table. Plan only. |
@@ -556,7 +556,7 @@ The report goes next to the input file as `household_plan.md` and
 - where new contributions should go;
 - the plan again with stocks returning 5% and 9% a year;
 - each table of other limits over 10 years: every row run through the same
-  10,000 ten-year paths made from the real years 1928-2025, at several stock
+  10,000 ten-year paths made from the actual years 1928-2025, at several stock
   returns (see "Other limits over 10 years").
 
 Options for `plan`:
@@ -666,12 +666,16 @@ and its expected gain with stocks at 7% a year. The report's section
 "Other limits over 10 years" shows what each row would do over the next 10
 years, at several stock returns. It runs every row of every table through the
 same 10,000 ten-year paths and compares each row with your plan, in dollars of
-your money. A result such as "+$27,627 (40%)" means: in the middle path (half
-the paths do better) the row has $27,627 more than your plan, and in 40% of
-the paths it has less.
+your money. Your plan's row shows how much money you would have, such as
+"$1,710,903": the middle result, with half of the paths ending with less and
+half with more. A
+result such as "+$27,627 (40%)" in another row means: the middle result of
+that row's money less your plan's on the same path is $27,627, and on 40% of
+the paths the row has less than your plan. Before the tables, one paragraph
+explains how the paths are made.
 
 - **The paths** string together runs of consecutive past years, 5 years long
-  on average, so stretches such as 1929-1932 and 2000-2002 stay together. The
+  on average, so periods such as 1929-1932 and 2000-2002 stay together. The
   years come from Aswath Damodaran's public table at NYU Stern: the S&P 500
   with dividends, 3-month T-bills, 10-year Treasury bonds and Baa corporate
   bonds, each year since 1928. `plan` downloads it once a month into
@@ -696,13 +700,14 @@ the paths it has less.
     Treasury bond, 0.29 of Baa bonds, 0.34 of T-bills), with AGG's own
     returns where it has them, moved so that each bond fund averages its
     yield today;
-  - cash earns today's yield, or, in each group's last table, the T-bill rate
-    of each year drawn after the first year.
+  - cash earns today's yield, or, in the tables "If cash rates change", the
+    T-bill rate of each year drawn after the first year.
 - **Taxes** are counted as in the rest of the plan. Each row starts after its
   trades, less its tax due now. No money is added or taken out.
 
 For each table the section shows:
-- after 10 years: the middle result, and how many of the paths end with less
+- after 10 years: the middle result (your plan's money in dollars, and each
+  other row's difference from it), and how many of the paths end with less
   money than your plan; then a bad and a good result (1 path in 10 ends
   worse than the first, 1 in 10 better than the second);
 - after 1 year: the same as the first;
@@ -717,7 +722,7 @@ the plan at 15%, after 10 years:
 |---|---:|---:|---:|---:|
 | 5% | 20.0% | −$90,898 (72%) | −$263,204 (90%) | −$492,345 (96%) |
 | 10% | 29.7% | −$43,286 (70%) | −$132,924 (89%) | −$252,144 (96%) |
-| 15% (yours) | 40.2% | your plan | your plan | your plan |
+| 15% (yours) | 40.2% | $1,371,089 | $1,710,903 | $2,161,943 |
 | 20% | 52.9% | +$27,627 (40%) | +$135,410 (16%) | +$278,974 (5%) |
 
 | Loss limit | Loss in the worst past year | Biggest fall within 10 years, 1 path in 10, history |
@@ -727,11 +732,12 @@ the plan at 15%, after 10 years:
 | 15% | −$130,364 (2008) | $319,882 |
 | 20% | −$173,900 (2008) | $441,545 |
 
-At 20% instead of 15%, the middle path ends $27,627 ahead if stocks average 7%
-in a single year, and $135,410 ahead if they do as they did in 1928-2025. The
-20% plan is behind in 40% and 16% of paths. With stock returns as in 1928-2025,
-in 1 path in 10 its money falls by $441,545 or more at some point in the 10
-years; for the plan at 15% that figure is $319,882. The 5% and 10% plans also
+The plan at 15% starts at $869,557 after its trades and their tax. At 20%
+instead of 15%, the middle result is $27,627 more if stocks average 7% in a
+single year, and $135,410 more if they do as they did in 1928-2025. The 20%
+plan is behind on 40% and 16% of the paths. With stock returns as in
+1928-2025, the 20% plan drops by $441,545 or more at some point in the 10
+years on 1 path in 10; the plan at 15% drops by $319,882 or more. The 5% and 10% plans also
 pay $18,909 and $5,957 of tax now, against −$870 for the plan at 15%.
 
 ### A limit for each group, none for the household
@@ -752,7 +758,7 @@ and a limit for each group:
 "taxable_accounts_limit_applies_to": "all taxable accounts",
 ```
 
-Each limit is judged on its group's own money, and neither changes when the
+Each limit is judged on the value of its group's accounts, and neither changes when the
 other does. The retirement accounts are every account that isn't taxable and
 isn't under the taxable accounts' limit: IRAs, 401(k)s, Roth accounts and
 HSAs. `plan` skips the household's question and asks for the retirement
@@ -809,19 +815,19 @@ limits stops with "no loss limit is set".
 
 A number for all accounts together and `"none"` (or no line) for the
 retirement accounts plans the household as one pool with a separate limit for
-the taxable accounts, as before. With numbers for both, both hold, each on its
-own money.
+the taxable accounts, as before. With numbers for both, both hold, each on the
+value of its own accounts.
 
 ### The loss limit for your taxable accounts
 
-The household's limit is judged on all your money together. With only that
+The household's limit is judged on all your accounts together. With only that
 limit, the planner puts the stocks where they cost the least tax: in the
 taxable accounts. A 401(k) full of cash can then meet the household's limit
 while a taxable account is all stocks. That is a problem if you may need the
 taxable money in the next few years.
 
-So the taxable accounts get a loss limit of their own, judged on their money
-alone: `max_loss_in_one_year_taxable_accounts` (`"none"` for no limit of
+So the taxable accounts get a loss limit of their own, judged on the value of
+those accounts alone: `max_loss_in_one_year_taxable_accounts` (`"none"` for no limit of
 their own, `"same as all accounts"` to follow the household's limit, as a file
 without the line does).
 `taxable_accounts_limit_applies_to` lists other accounts instead (`[]` for
@@ -870,15 +876,15 @@ like 2008 Brokerage would lose about $10,000 instead of $36,800.
 
 The report then adds:
 - a summary line, "Brokerage: 0.0% in stocks now, 36.0% after the trades.
-  In 2008, its money would have returned +2.8% as it is now and −10.0% after
-  the trades; in 2020, +0.8% and +9.1%; and in 2022, +0.9% and −10.0%. Each
-  of these years stays within its 10% limit.";
+  In 2008, this account would have returned +2.8% as it is now and −10.0%
+  after the trades; in 2020, +0.8% and +9.1%; and in 2022, +0.9% and −10.0%.
+  Each of these years stays within the 10% limit for this account.";
 - "Losses by group of accounts": each group's return in past bad years, as a
-  percentage of the group's own money;
+  percentage of the group's value;
 - "Other limits for Brokerage": the table above, after planning;
-- the reason on each trade the limit needs, for example "keeps Brokerage
-  within its own 10% limit; its interest costs 1.22% of its value a year in
-  tax here" for AGG.
+- the reason on each trade the limit needs, for example "Keeps Brokerage
+  within the 10% limit for this account. Holding it here costs 1.22% of its
+  value a year in tax on its interest." for AGG.
 
 If what-if's daily data shows a larger loss for the group, the planner aims
 its limit lower and solves again, as for the household. If aiming lower can't
@@ -1008,7 +1014,7 @@ and $1,081 of yearly tax. On the same fixed data the planner gets 40.2%,
   - each year's loss on your money stays within the limit for all accounts
     together, if you set one, using the same yearly numbers as the check; so
     does the loss on your retirement accounts and on your taxable accounts,
-    each group on its own money, within its own limit;
+    each group on the value of its own accounts, within its own limit;
   - if set, no company above `plan_limit_per_company` and no more tax now than
     `--tax-budget`;
   - a holding sold at a loss is not bought in any account. "The same holding"
@@ -1165,13 +1171,13 @@ also check:
   swings, its past lead removed, and one with under 5 years following the
   index; each stock return tried (a rate puts the middle path there; the
   planner's 7% is the average year); every table run with your plan as the
-  yardstick and the same numbers each run; each group's falls of its own
-  money; the report's section and its place; and no section without the
+  yardstick and the same numbers each run; each group's falls in the value
+  of its own accounts; the report's section and its place; and no section without the
   table, with `"none"` or `--no-simulation`, but a note when the download
   failed.
 
 ```bash
-uv run pytest -q      # 256 passed
+uv run pytest -q      # 260 passed
 ```
 
 ## Known limits
@@ -1185,7 +1191,7 @@ uv run pytest -q      # 256 passed
   fund in the same Morningstar category bought while a loss is taken.
 - **The simulation's paths fall further than real decades did:** in 1 path in
   10 the S&P 500 alone falls 49% or more within 10 years; in 1 in 10 of the
-  real 10-year stretches since 1928 it fell 37% or more, because a path can
+  actual 10-year periods since 1928 it fell 37% or more, because a path can
   join bad years from different decades. The simulation also treats every
   stock holding as the S&P 500 (single companies add their own past swings),
   and today's stock prices don't change its future returns.

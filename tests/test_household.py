@@ -286,12 +286,14 @@ WHATIF = {"performed": True,
 
 def test_check_report_explains_the_whatif_checks(example):
     md = render.markdown({**example, "whatif": WHATIF})
-    assert ("- **Check with daily prices (what-if):** the worst year is 2008, with a return of "
-            "-32.6%. That is past your 15% limit.") in md
+    assert ("In 2008 and 2022, the loss is larger than your 15% limit. Based on daily prices "
+            "in those years (see \"Past bad years, with daily prices\" below), the worst year "
+            "is 2008, with a return of -32.6%. That is past your 15% limit.") in md
+    assert "Check with daily prices (what-if):" not in md
     assert "| 2008 | -32.6% | -41.0% | 100% | **no** |" in md
     assert "| 2022 | -20.6% | -22.0% | 85% | — |" in md            # too little data to judge
     assert "Funds that stand in for holdings in this check: SHV for VUSXX." in md
-    assert ("picked at random between 1 February 2019 and 4 December 2026, a stretch that leaves "
+    assert ("picked at random between 1 February 2019 and 4 December 2026, a period that leaves "
             "out 2008, because the price data of DBMF starts later. So the bad results below are "
             "probably too mild.") in md
     assert "| 1 year | +15.0% | 14% | -15.0% | -29.0% |" in md
