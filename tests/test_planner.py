@@ -416,17 +416,17 @@ def test_other_loss_limits(example):
     assert mine["tax_now"] == pytest.approx(example["tax_now"])
     text = plan_report.markdown(example)
     assert "| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | -$870 |" in text
-    assert ("- **Expected gain in an average year:** $54,419 now, $45,140 after the trades. This "
-            "is what all your accounts together are expected to earn in one year if stocks "
-            "return 7%, which is the average of good and bad years, and cash and bond funds earn "
-            "what they paid out over the past year. Single years can be far from it: in 2008, "
+    assert ("- **Expected (mean) gain in one year:** $54,419 now, $45,140 after the trades. This "
+            "is the mean gain of all your accounts together over one year, if the mean yearly "
+            "return of stocks is 7% and cash and bond funds earn what they paid out over the "
+            "past year. Single years can be far from it: in 2008, "
             "all your accounts together would have lost $130,364 after the trades. The gain in "
             "taxable accounts is counted after the yearly tax on dividends and interest. In "
             "traditional accounts (401(k)), gains and losses are counted at 71%, because 29% of "
             "what you withdraw from them goes to tax.") in text
-    assert ("A lower limit means a smaller loss in a year like 2008, and a smaller expected gain "
-            "in an average year, counted as in the summary.") in text
-    assert "| Your loss in that year | Expected gain in an average year | Tax due now |" in text
+    assert ("A lower limit means a smaller loss in a year like 2008, and a smaller expected "
+            "(mean) gain in one year, counted as in the summary.") in text
+    assert "| Your loss in that year | Expected (mean) gain in one year | Tax due now |" in text
     assert "ordinary years" not in text and "Expected gain a year" not in text
 
 
@@ -560,10 +560,11 @@ def test_why_cash_goes_into_stocks(market, example):
     res = plan(taxable([{"symbol": "VUSXX", "shares": 200_000}]), market)
     assert buys(res) == {"SPYM", "AGG"}
     text = plan_report.markdown(res)
-    assert ("- **Why money moves from cash to stocks:** the plan assumes stocks return 7% a "
-            "year, while VUSXX paid 4.10% over the past year. Your 15% loss limit decides how "
-            "much moves: with ") in text
-    assert "If stocks returned 5% a year instead of 7%, the plan would put" in text
+    assert ("- **Why money moves from cash to stocks:** the plan assumes a mean yearly return of "
+            "7% for stocks, while VUSXX paid 4.10% over the past year. Your 15% loss limit "
+            "decides how much moves: with ") in text
+    assert "If the mean yearly return of stocks were 5% instead of 7%, the plan would put" in text
+    assert "## If the mean yearly return of stocks is 5% or 9% instead of 7%" in text
     (cash,) = [t for t in res["trades"] if t["symbol"] == "VUSXX"]
     assert cash["reason"] == ("VUSXX is cash. The money pays for the SPYM and AGG bought in "
                               "this account.")
@@ -717,15 +718,15 @@ def test_the_report_shows_each_group(soon):
     # other limits for Brokerage, the household at 15%
     # no row sells or owes tax: those columns are left out
     assert ("| Limit for Brokerage | In stocks | Worst past year | Loss in that year | "
-            "Expected gain in an average year, all accounts |\n") in text
+            "Expected (mean) gain in one year, all accounts |\n") in text
     assert ("The columns \"In stocks\", \"Worst past year\" and \"Loss in that year\" are for "
-            "Brokerage alone. \"Expected gain in an average year, all accounts\" is what all "
-            "your accounts together are expected to earn in one year with that row's plan, if "
-            "stocks return 7%, which is the average of good and bad years, and cash and bond "
-            "funds earn what they paid out over the past year, as in the summary. The gain in "
-            "taxable accounts is counted after the yearly tax on dividends and interest. In "
-            "traditional accounts (IRA), gains and losses are counted at 71%, because 29% of "
-            "what you withdraw from them goes to tax.") in text
+            "Brokerage alone. \"Expected (mean) gain in one year, all accounts\" is the mean "
+            "gain of all your accounts together over one year with that row's plan, if the mean "
+            "yearly return of stocks is 7% and cash and bond funds earn what they paid out over "
+            "the past year, as in the summary. The gain in taxable accounts is counted after the "
+            "yearly tax on dividends and interest. In traditional accounts (IRA), gains and "
+            "losses are counted at 71%, because 29% of what you withdraw from them goes to "
+            "tax.") in text
     assert "| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 |\n" in text
     assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 |\n" in text
     assert ('The row marked "(yours)" is the plan in this report; the other rows are not '
@@ -956,8 +957,8 @@ def test_plan_asks_for_the_limit_of_the_money_you_may_need_soon(market, tmp_path
     assert out.count("Reading prices and fund data") == 1
     assert "Brokerage is your taxable account. With only the" in out
     # the tables of limits say what "Expected gain" is
-    assert out.count("\"Expected gain\" is what all your accounts together are expected to "
-                     "earn\nin an average year with that plan.") == 2
+    assert out.count("\"Expected gain\" is the mean gain of all your accounts together over "
+                     "one year\nwith that plan.") == 2
     assert "Household gain a year" not in out and "Expected gain a year" not in out
     assert "<- the household's limit" in out
     assert ("Planning with these loss limits: 15% for all your accounts together and 15% for "
@@ -1303,8 +1304,8 @@ def test_the_retirement_question_with_a_household_limit(tmp_path, market, monkey
     assert ("IRA is your retirement account: money for later, with years to recover from a bad "
             "one.\nThe household's 15% limit covers it too; a limit for this account adds a "
             "second\none, counted on the value of this account alone.") in out
-    assert out.count("\"Expected gain\" is what all your accounts together are expected to "
-                     "earn\nin an average year with that plan.") == 3
+    assert out.count("\"Expected gain\" is the mean gain of all your accounts together over "
+                     "one year\nwith that plan.") == 3
     assert "their money" not in out and "its money" not in out
 
 

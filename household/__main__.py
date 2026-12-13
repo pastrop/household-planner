@@ -52,8 +52,8 @@ DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "private
                             "household.json")
 
 # printed above each table of limits that `plan` shows
-GAIN_NOTE = ("\"Expected gain\" is what all your accounts together are expected to earn\n"
-             "in an average year with that plan.")
+GAIN_NOTE = ("\"Expected gain\" is the mean gain of all your accounts together over one year\n"
+             "with that plan.")
 
 
 def _parse_limit(text: str) -> float | None:

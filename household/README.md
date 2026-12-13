@@ -103,7 +103,7 @@ accounts after the tax due when the money comes out: at 29%, $100,000 in a
 | `loss_limits_to_compare_all_accounts` | `"5% to 20% in steps of 5%"` | The limits in `plan`'s table for all accounts together, shown before it asks for that limit: the lowest, the highest and the step. The table also shows your own limit and none. `plan` asks for these each time, and Enter keeps this value (see "Which limits the tables compare"). Plan only. |
 | `loss_limits_to_compare_retirement_accounts` | `"5% to 30% in steps of 5%"` | The same for the retirement accounts' table. Plan only. |
 | `loss_limits_to_compare_taxable_accounts` | `"1% to 5% in steps of 1%"` | The same for the taxable accounts' table, which also shows the household's limit. Plan only. |
-| `stock_returns_to_simulate` | `["same as the planner", "7%", "history", "12%", "15%", "4% to 14%"]` | The stock returns that the report's simulation of other limits tries, one column each: `"same as the planner"`, `"history"`, a rate such as `"12%"` for the middle 10-year path, or a range such as `"4% to 14%"`; at most 8. `"none"` leaves the simulation out (see "Other limits over 10 years"). Plan only. |
+| `stock_returns_to_simulate` | `["same as the planner", "7%", "history", "12%", "15%", "4% to 14%"]` | The stock returns that the report's simulation of other limits tries, one column each: `"same as the planner"`, `"history"`, a rate such as `"12%"` for the median compound annual growth rate over 10 years, or a range such as `"4% to 14%"`; at most 8. `"none"` leaves the simulation out (see "Other limits over 10 years"). Plan only. |
 | `federal_income_tax_bracket` | `"24%"` | Your federal rate on interest, non-qualified dividends and short-term gains (held a year or less). |
 | `federal_long_term_capital_gains_tax_rate` | `"15%"` | Your federal rate on qualified dividends and long-term gains (held over a year). |
 | `state_income_tax_rate` | `"5%"` | Your state rate, added to all investment income except US Treasury interest. Muni-bond interest pays only this rate. |
@@ -534,18 +534,18 @@ The report goes next to the input file as `household_plan.md` and
   would mean selling another holding instead, the report names that holding:
   the other sale counts $1,000 too, so such a sale can be worth less than
   $1,000 and still be made;
-- when the plan moves cash into stocks, why: stocks are assumed to return 7%
-  a year against what the cash fund earns at today's rates (4.38% for VUSXX on
+- when the plan moves cash into stocks, why: a mean yearly return of 7% for
+  stocks against what the cash fund earns at today's rates (4.38% for VUSXX on
   9 December 2026), the loss limit sets how much, and the share in stocks if
-  stocks returned 5% instead;
-- the expected gain in an average year, now and after the trades: what all
-  your accounts together are expected to earn in one year with stocks at 7%,
-  the average of good and bad years, after the yearly tax in taxable accounts,
-  and with traditional accounts counted after the tax due when you withdraw;
+  the mean yearly return of stocks were 5% instead;
+- the expected (mean) gain in one year, now and after the trades: the mean
+  gain of all your accounts together over one year, with a mean yearly return
+  of 7% for stocks, after the yearly tax in taxable accounts, and with
+  traditional accounts counted after the tax due when you withdraw;
 - the plan again at other loss limits (by default 5% to 20% in steps of 5%,
   and yours): stocks, the loss in the worst past year in percent and dollars,
-  the expected gain in an average year and the tax due now (only with a limit for all
-  accounts together);
+  the expected (mean) gain in one year and the tax due now (only with a limit
+  for all accounts together);
 - the losses of your retirement accounts on their own, and the plan again at
   other limits for them (by default 5% to 30% in steps of 5%, yours and none),
   when they have a limit of their own or the household has none;
@@ -557,7 +557,7 @@ The report goes next to the input file as `household_plan.md` and
 - the tax due now, and the losses and the mix before and after;
 - a wash-sale calendar;
 - where new contributions should go;
-- the plan again with stocks returning 5% and 9% a year;
+- the plan again with a mean yearly return of stocks of 5% and 9%;
 - each table of other limits over 10 years: every row run through the same
   10,000 ten-year paths made from the actual years 1928-2025, at several stock
   returns (see "Other limits over 10 years").
@@ -597,8 +597,8 @@ for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits, measured with calendar-year returns (the check with daily prices
 may lower the stocks a little more).
-"Expected gain" is what all your accounts together are expected to earn
-in an average year with that plan.
+"Expected gain" is the mean gain of all your accounts together over one year
+with that plan.
 
    Limit  Stocks  Worst year and its loss               Expected gain  Tax due now
       5%   20.0%  2022: -5.0% ($43,475)                       $38,149      $18,909
@@ -653,7 +653,7 @@ itself as the plan had to be for what-if's daily data; your own row is the
 plan itself, after rounding, with the same numbers as the report's summary.
 For the same household (fixed data, $869,500 of your money):
 
-| Limit for all your accounts | Your money in stocks | Your worst past year | Your loss in that year | Expected gain in an average year | Tax due now |
+| Limit for all your accounts | Your money in stocks | Your worst past year | Your loss in that year | Expected (mean) gain in one year | Tax due now |
 |---|---:|---:|---:|---:|---:|
 | 5% | 20.0% | −5.0% (2008) | −$43,475 | $38,149 | $18,909 |
 | 10% | 29.7% | −10.0% (2022) | −$86,950 | $41,595 | $5,957 |
@@ -667,20 +667,20 @@ account has to sell stocks with gains.
 ### Other limits over 10 years
 
 The tables of other limits show each limit's plan in the worst past year,
-and its expected gain in an average year, with stocks at 7%. The report's section
-"Other limits over 10 years" shows what each row would do over the next 10
-years, at several stock returns. It runs every row of every table through the
-same 10,000 ten-year paths and compares each row with your plan, in dollars of
-your money. Your plan's row shows how much money you would have, such as
-"$1,710,903": the middle result, with half of the paths ending with less and
-half with more. A
-result such as "+$27,627 (40%)" in another row means: the middle result of
-that row's money less your plan's on the same path is $27,627, and on 40% of
-the paths the row has less than your plan. Before the tables, one paragraph
-explains how the paths are made.
+and its expected (mean) gain in one year, with a mean yearly return of 7% for
+stocks. The report's section "Other limits over 10 years" shows what each row
+would do over the next 10 years, at several stock returns. It runs every row
+of every table through the same 10,000 simulated ten-year paths and compares
+each row with your plan, in dollars. Your plan's row shows the median of how
+much money you would have, such as "$1,710,903". A cell such as
+"+$27,627 (40%)" in another row means: the median, over the paths, of that
+row's money less your plan's on the same path is $27,627, and the probability
+that the row ends with less money than your plan is 40%. Before the tables,
+one paragraph explains how the paths are made.
 
-- **The paths** string together runs of consecutive past years, 5 years long
-  on average, so periods such as 1929-1932 and 2000-2002 stay together. The
+- **The paths** are drawn from the actual years with a stationary bootstrap:
+  blocks of consecutive years, 5 years long on average, so periods such as
+  1929-1932 and 2000-2002 stay together. The
   years come from Aswath Damodaran's public table at NYU Stern: the S&P 500
   with dividends, 3-month T-bills, 10-year Treasury bonds and Baa corporate
   bonds, each year since 1928. `plan` downloads it once a month into
@@ -688,49 +688,53 @@ explains how the paths are made.
   says so and leaves the section out.
 - **Stock returns:** each column multiplies every year's stock growth by one
   number, so good and bad years keep their pattern and only the level moves:
-  - `"same as the planner"`: the planner's 7% as the average single year,
-    which is how the planner uses it. The middle 10-year path then grows
-    5.8% a year;
-  - `"7%"`, `"12%"`, `"15%"`: the middle 10-year path grows at that rate;
-  - `"history"`: the years as they were (the middle path grows 10.6% a year);
-  - `"4% to 14%"`: each path gets its own rate, drawn evenly from the range.
+  - `"same as the planner"`: the planner's 7% as the arithmetic mean of
+    single-year returns, which is how the planner uses it. The median
+    compound annual growth rate over 10 years is then 5.8%;
+  - `"7%"`, `"12%"`, `"15%"`: the median compound annual growth rate over 10
+    years is that rate;
+  - `"history"`: the years as they were: the median path grows 10.6% a year,
+    and the mean of the paths is 10.2% a year, against the S&P 500's compound
+    annual growth rate of 10.0% over 1928-2025;
+  - `"4% to 14%"`: each path gets its own rate, drawn from a uniform
+    distribution over the range.
 
   `stock_returns_to_simulate` in the file sets the columns.
 - **Other holdings:**
   - every holding that isn't cash or bonds follows the S&P 500;
   - a single company also gets, each year, one of its past yearly gaps to
-    SPY since 2008, with its past lead removed so that its average year is
-    the S&P 500's. With under 5 years of prices it follows the S&P 500;
+    SPY since 2008, with its past lead removed so that its mean yearly return
+    is the S&P 500's. With under 5 years of prices it follows the S&P 500;
   - bonds follow a mix fitted to AGG's 2004-2025 returns (0.37 of the
     Treasury bond, 0.29 of Baa bonds, 0.34 of T-bills), with AGG's own
-    returns where it has them, moved so that each bond fund averages its
-    yield today;
+    returns where it has them, shifted so that each bond fund's mean return is
+    its yield today;
   - cash earns today's yield, or, in the tables "If cash rates change", the
     T-bill rate of each year drawn after the first year.
 - **Taxes** are counted as in the rest of the plan. Each row starts after its
   trades, less its tax due now. No money is added or taken out.
 
 For each table the section shows:
-- after 10 years: the middle result (your plan's money in dollars, and each
-  other row's difference from it), and how many of the paths end with less
-  money than your plan; then a bad and a good result (1 path in 10 ends
-  worse than the first, 1 in 10 better than the second);
+- after 10 years: the median (of your plan's money in dollars, and of each
+  other row's difference from it), and the probability that a row ends with
+  less money than your plan; then the 10th and 90th percentiles;
 - after 1 year: the same as the first;
-- the biggest fall of the group's money within the 10 years (middle, 1 in
-  10, 1 in 100), beside the loss in the worst past year;
+- the maximum drawdown of the group's money within the 10 years, measured at
+  year-ends (median, 90th and 99th percentiles), beside the loss in the worst
+  past year;
 - after 10 years with cash at past T-bill rates.
 
 For the example household (fixed data, Damodaran's table for 1928-2025), against
 the plan at 15%, after 10 years:
 
-| Loss limit | Your money in stocks | Planner's 7% (average year) | History | 15% |
+| Loss limit | Your money in stocks | Planner's 7% (arithmetic mean) | History | 15% |
 |---|---:|---:|---:|---:|
 | 5% | 20.0% | −$90,898 (72%) | −$263,204 (90%) | −$492,345 (96%) |
 | 10% | 29.7% | −$43,286 (70%) | −$132,924 (89%) | −$252,144 (96%) |
 | 15% (yours) | 40.2% | $1,371,089 | $1,710,903 | $2,161,943 |
 | 20% | 52.9% | +$27,627 (40%) | +$135,410 (16%) | +$278,974 (5%) |
 
-| Loss limit | Loss in the worst past year | Biggest fall within 10 years, 1 path in 10, history |
+| Loss limit | Loss in the worst past year | Maximum drawdown within 10 years, 90th percentile, history |
 |---|---:|---:|
 | 5% | −$43,475 (2022) | $120,084 |
 | 10% | −$86,950 (2008) | $218,243 |
@@ -738,12 +742,13 @@ the plan at 15%, after 10 years:
 | 20% | −$173,900 (2008) | $441,545 |
 
 The plan at 15% starts at $869,557 after its trades and their tax. At 20%
-instead of 15%, the middle result is $27,627 more if stocks average 7% in a
-single year, and $135,410 more if they do as they did in 1928-2025. The 20%
-plan is behind on 40% and 16% of the paths. With stock returns as in
-1928-2025, the 20% plan drops by $441,545 or more at some point in the 10
-years on 1 path in 10; the plan at 15% drops by $319,882 or more. The 5% and 10% plans also
-pay $18,909 and $5,957 of tax now, against −$870 for the plan at 15%.
+instead of 15%, the median difference is +$27,627 if the arithmetic mean of
+single-year stock returns is 7%, and +$135,410 if stocks do as they did in
+1928-2025. The probability that the 20% plan ends with less money than the
+plan at 15% is 40% and 16%. With stock returns as in 1928-2025, the 90th
+percentile of the maximum drawdown is $441,545 for the 20% plan and $319,882
+for the plan at 15%. The 5% and 10% plans also pay $18,909 and $5,957 of tax
+now, against −$870 for the plan at 15%.
 
 ### A limit for each group, none for the household
 
@@ -781,8 +786,8 @@ Press Enter to keep them, or type others for this run: the lowest, the highest a
 for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits for IRA (calendar years only).
-"Expected gain" is what all your accounts together are expected to earn
-in an average year with that plan.
+"Expected gain" is the mean gain of all your accounts together over one year
+with that plan.
 
    Limit  Stocks  Worst year and its loss                Expected gain  Tax due now
       5%   21.5%  2022: -5.0% ($14,200)                        $17,025           $0
@@ -852,8 +857,8 @@ Press Enter to keep them, or type others for this run: the lowest, the highest a
 for example 10 25 5 or 10% to 25% in steps of 5%:
 
 The plan at these limits for Brokerage, the household at 15% (calendar years only).
-"Expected gain" is what all your accounts together are expected to earn
-in an average year with that plan.
+"Expected gain" is the mean gain of all your accounts together over one year
+with that plan.
 
    Limit  Stocks  Worst year and its loss                Expected gain  Tax due now  Stocks sold
       1%    9.7%  2008: -1.0% ($1,000)                         $20,352           $0           $0
@@ -927,7 +932,7 @@ tax) and $13,000 of MSFT ($1,560): AAPL fell 56.9% in 2008 and MSFT 44%.
 | 2022 | −20.4% | −13.4% |
 | Yearly tax on dividends and interest | $1,571 | $1,081 |
 | AAPL, counting funds | 16.5% | 13.3% |
-| Expected gain in an average year | $54,419 | $45,140 |
+| Expected (mean) gain in one year | $54,419 | $45,140 |
 
 - **What each sale is worth**, over 10 years against the best plan that keeps
   the holding: BND $2,380, VFIAX $18,763, QQQ $20,985. A plan that keeps
@@ -1174,19 +1179,20 @@ also check:
   not the value of $100 under the same names; a year that can't be read;
   under 50 years; no table), downloading it once a month with no personal
   data in the request, and an old copy kept when offline; the setting and
-  its words; runs of years averaging 5, every year drawn equally often;
+  its words; blocks of years 5 long on average, every year drawn equally often;
   yearly returns only from years with daily prices; cash at its yield or at
-  past T-bill rates; a bond fund averaging its yield; a single company's own
+  past T-bill rates; a bond fund's mean return equal to its yield; a single company's own
   swings, its past lead removed, and one with under 5 years following the
-  index; each stock return tried (a rate puts the middle path there; the
-  planner's 7% is the average year); every table run with your plan as the
-  yardstick and the same numbers each run; each group's falls in the value
+  index; each stock return tried (a rate sets the median compound annual
+  growth rate; the planner's 7% is the arithmetic mean); the mean of the
+  paths beside the median; every table run with your plan as the
+  yardstick and the same numbers each run; each group's drawdowns in the value
   of its own accounts; the report's section and its place; and no section without the
   table, with `"none"` or `--no-simulation`, but a note when the download
   failed.
 
 ```bash
-uv run pytest -q      # 261 passed
+uv run pytest -q      # 262 passed
 ```
 
 ## Known limits
@@ -1198,10 +1204,10 @@ uv run pytest -q      # 261 passed
   classes of one fund (BND and VBTLX), and funds on the same index that the
   fund list doesn't group, are phase H3. Until then the plan report flags any
   fund in the same Morningstar category bought while a loss is taken.
-- **The simulation's paths fall further than real decades did:** in 1 path in
-  10 the S&P 500 alone falls 49% or more within 10 years; in 1 in 10 of the
-  actual 10-year periods since 1928 it fell 37% or more, because a path can
-  join bad years from different decades. The simulation also treats every
+- **The simulation's paths have larger drawdowns than real decades did:** the
+  90th percentile of the S&P 500's own maximum drawdown within 10 years is 49%
+  on the paths, against 37% for the actual 10-year periods since 1928, because
+  a path can join bad years from different decades. The simulation also treats every
   stock holding as the S&P 500 (single companies add their own past swings),
   and today's stock prices don't change its future returns.
 - **Every stock fund is assumed to return the same:** the planner can't tell

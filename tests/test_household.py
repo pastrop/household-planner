@@ -236,10 +236,9 @@ def test_check_report_is_in_whole_sentences(example):
     assert ("- **Your money: $869,500.** Your brokers show $1,000,000. Traditional accounts "
             "count at 71% of their value, because 29% of what you withdraw from them goes to "
             "tax.") in md
-    # the expected returns are for an average year
-    assert ("The expected yearly returns are rough figures for an average year: 7.0% for "
-            "stocks,") in md
-    assert "| Holding | Yield | Expected return in an average year |" in md
+    # the expected returns are means
+    assert "The expected (mean) yearly returns are rough figures: 7.0% for stocks," in md
+    assert "| Holding | Yield | Expected (mean) return a year |" in md
     assert ("- **Return of your money in past bad years:** -32.2% in 2008, +29.8% in 2020 and "
             "-20.4% in 2022. In 2008 and 2022, the loss is larger than your 15% limit.") in md
     assert "### 401(k), a traditional account: tax is due when you withdraw" in md
@@ -298,9 +297,14 @@ def test_check_report_explains_the_whatif_checks(example):
     assert "| 2022 | -20.6% | -22.0% | 85% | — |" in md            # too little data to judge
     assert "Funds that stand in for holdings in this check: SHV for VUSXX." in md
     assert ("picked at random between 1 February 2019 and 4 December 2026, a period that leaves "
-            "out 2008, because the price data of DBMF starts later. So the bad results below are "
-            "probably too mild.") in md
+            "out 2008, because the price data of DBMF starts later. So the 5th and 1st "
+            "percentiles below are probably too mild.") in md
+    assert "with a block bootstrap: each path joins blocks of about 6 months of actual" in md
+    assert ("| After | Median | Probability of ending with less than you started | 5th "
+            "percentile | 1st percentile |") in md
     assert "| 1 year | +15.0% | 14% | -15.0% | -29.0% |" in md
+    for old in ("Middle result", "Bad result", "1 path in 20", "bad results"):
+        assert old not in md, old
     assert "| VOO and AAPL | +0.90 | nearly the same |" in md
     assert "| BND and VOO | -0.52 |  |" in md
     for old in ("Loss-Floor", "Monte-Carlo", "ρ", "DELIVERED", "proxy", "cap"):

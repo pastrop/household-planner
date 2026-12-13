@@ -258,9 +258,9 @@ def _simulation(push, risk: dict[str, Any]) -> None:
         push("")
         return
     months = round((risk.get("block_days") or 126) / 21)
-    text = (f"The what-if tool makes {int(risk.get('n_sims') or 0):,} possible paths for your "
-            f"money. Each path joins runs of about {months} months of real daily returns, picked "
-            f"at random between {day_text(risk.get('sample_start'))} and "
+    text = (f"The what-if tool simulates {int(risk.get('n_sims') or 0):,} paths for your money "
+            f"with a block bootstrap: each path joins blocks of about {months} months of actual "
+            f"daily returns, picked at random between {day_text(risk.get('sample_start'))} and "
             f"{day_text(risk.get('sample_end'))}")
     if risk.get("includes_2008"):
         text += ", a period that includes the fall of 2008."
@@ -268,7 +268,7 @@ def _simulation(push, risk: dict[str, Any]) -> None:
         lt = risk.get("limiting_ticker")
         text += (", a period that leaves out 2008"
                  + (f", because the price data of {lt} starts later" if lt else "")
-                 + ". So the bad results below are probably too mild.")
+                 + ". So the 5th and 1st percentiles below are probably too mild.")
     text += (" Each holding's share of your money stays the same every day, and taxes and "
              "trading costs are left out.")
     if risk.get("annualized_return") is not None:
@@ -288,16 +288,15 @@ def _simulation(push, risk: dict[str, Any]) -> None:
     push("")
     if not horizons:
         return
-    push("| After | Middle result | Chance of ending with less than you started | Bad result: "
-         "1 path in 20 ends worse | Very bad result: 1 path in 100 ends worse |")
+    push("| After | Median | Probability of ending with less than you started | 5th "
+         "percentile | 1st percentile |")
     push("|---|---:|---:|---:|---:|")
     for h, y in zip(horizons, yrs):
         push(f"| {y} year{'s' if y != 1 else ''} | {pct(h.get('median'), True)} | "
              f"{pct(h.get('prob_end_down'), digits=0)} | {pct(h.get('bad_5th'), True)} | "
              f"{pct(h.get('severe_1st'), True)} |")
     push("")
-    push("Each result is the total change of your money over that time, not a yearly rate. "
-         "Half of the paths end better than the middle result, and half end worse.")
+    push("Each number is the total change of your money over that time, not a yearly rate.")
     push("")
 
 
@@ -612,7 +611,7 @@ def markdown(res: dict[str, Any]) -> str:
     cash = ("cash and bond funds earn what their bonds yield today (see \"What cash and bond "
             "funds earn\")" if (res.get("treasury") or {}).get("used") else
             "cash and bond funds earn what they paid out over the past year")
-    push(f"The expected yearly returns are rough figures for an average year: "
+    push(f"The expected (mean) yearly returns are rough figures: "
          f"{pct(er['stocks'])} for stocks, "
          f"{pct(er['real_estate'])} for real estate and {pct(er['commodities'])} for "
          f"commodities, while {cash}. Inflation is taken as {pct(s['inflation'])} a year. The "
@@ -621,7 +620,7 @@ def markdown(res: dict[str, Any]) -> str:
          f"grows at the full rate, because the tax due when you withdraw it is already taken "
          f"off your money.")
     push("")
-    push("| Holding | Yield | Expected return in an average year | In a taxable account, "
+    push("| Holding | Yield | Expected (mean) return a year | In a taxable account, "
          "after tax | "
          "The same, after inflation | In other accounts, after inflation | Held in |")
     push("|---|---:|---:|---:|---:|---:|---|")

@@ -265,7 +265,9 @@ def test_each_stock_return_tried():
     assert cols["history"]["middle"] == pytest.approx(sim["middle_history"], abs=1e-12)
     assert cols["same as the planner"]["average"] == pytest.approx(.07, abs=.005)
     assert .08 < cols["4% to 14%"]["middle"] < .10
-    assert cols["same as the planner"]["label"] == "Planner's 7% (average year)"
+    assert cols["same as the planner"]["label"] == "Planner's 7% (arithmetic mean)"
+    # the mean of the paths' compound annual growth rates, beside their median
+    assert cols["history"]["low"] < cols["history"]["mean"] < cols["history"]["high"]
     # all in stocks against all in cash: ahead more often as stocks return more
     behind = [vs(sim, 1, column=c)["behind"] for c in ("same as the planner", "7%", "12%",
                                                        "15%")]
@@ -364,51 +366,92 @@ def test_a_table_for_each_group(hmarket):
 def test_the_report_shows_the_simulation(simulated):
     text = plan_report.markdown(simulated)
     head = "## Other limits over 10 years: 10,000 simulated paths"
-    assert text.index("## If stocks return 5% or 9% a year instead of 7%") < text.index(head)
+    assert (text.index("## If the mean yearly return of stocks is 5% or 9% instead of 7%")
+            < text.index(head))
     sec = text[text.index(head):]
     sec = sec[:sec.index("\n## ", 1)] if "\n## " in sec[1:] else sec
     # one paragraph on how the paths are made, before the columns
-    assert ("**How the paths are made.** The simulation makes 10,000 possible 10-year futures, "
-            "called paths, out of the actual years 1960-2019.") in sec
+    assert ("**How the paths are made.** The 10,000 paths of 10 years are drawn from the actual "
+            "years 1960-2019 with a stationary bootstrap. A path starts in a year picked at "
+            "random and continues through the years after it (after 2019, it continues at "
+            "1960); after each year, with probability 1/5, it jumps to another year picked at "
+            "random instead. So the blocks of consecutive years are 5 years long on average, "
+            "and bad periods such as 2000-2002 stay together.") in sec
     assert sec.index("**How the paths are made.**") < sec.index("### The stock returns tried")
-    assert ("To give a column its rate, every year's stock growth on every path is multiplied "
-            "by the same number") in sec
+    assert ("To give a column its rate, every year's stock growth (1 plus the return) on every "
+            "path is multiplied by the same number") in sec
+    assert ("+30% one year and -10% the next have an arithmetic mean of +10%, but $100 becomes "
+            "$117, a compound annual growth rate of 8.2%.") in sec
     # the two 7% columns, told apart
-    assert "| Column | Yearly growth over 10 years, middle path | Average single year |" in sec
-    assert ("- **Planner's 7% (average year):** the planner's stock return, used the way the "
-            "planner uses it: as the average single year. The middle path then grows only "
-            ) in sec
-    assert "- **7%, 12% and 15%:** the middle path grows this much a year." in sec
-    assert ("- **History:** the S&P 500's actual returns, year by year, with dividends. Over "
-            "the whole of 1960-2019, the S&P 500 grew") in sec
+    assert ("| Column | Median compound annual growth rate over 10 years | Mean single-year "
+            "return |") in sec
+    assert ("- **Planner's 7% (arithmetic mean):** the planner's stock return, used the way the "
+            "planner uses it: as the arithmetic mean of single-year returns. The median "
+            "compound annual growth rate over 10 years is then only ") in sec
+    assert ("- **7%, 12% and 15%:** the median compound annual growth rate of stocks over 10 "
+            "years.") in sec
+    assert re.search(r"- \*\*History:\*\* the S&P 500's actual yearly returns, with dividends\. "
+                     r"Over 10 years, the median path grows [\d.]+% a year\. The mean of all "
+                     r"10,000 paths is [\d.]+% a year", sec)
+    assert ("- **4% to 14%:** each path gets its own rate, drawn from a uniform distribution "
+            "over this range, and its stock returns are scaled to that rate, as in the columns "
+            "7%, 12% and 15%.") in sec
     assert "### All your accounts at other limits" in sec
     assert "### Brokerage at other limits" in sec
-    assert ("| Limit | In stocks | Planner's 7% (average year) | 7% | History | 12% | 15% | "
+    assert ("| Limit | In stocks | Planner's 7% (arithmetic mean) | 7% | History | 12% | 15% | "
             "4% to 14% |" in sec)
     # your plan's row shows its money in dollars, not "your plan"
     assert re.search(r"\| 15% \(yours\) \| [\d.]+% \| \$[\d,]+ \| \$[\d,]+ \|", sec)
     assert re.search(r"\| 15% \(yours\) \| \$[\d,]+ / \$[\d,]+ \|", sec)
     assert "your plan |" not in sec
-    assert ("**After 10 years: the middle result.** On each of the 10,000 paths, each plan ends "
-            "with some amount of money. Line the paths up from the least money to the most, and "
-            "the middle result is the one in the middle") in sec
+    assert ("**After 10 years: median.** On each of the 10,000 paths, each plan ends with some "
+            "amount of money. In the row of your plan, each cell is the median of that amount "
+            "for all your accounts together") in sec
     assert re.search(r"Your plan starts at \$[\d,]+: your money after the trades and their "
                      r"tax\.", sec)
-    assert ("In brackets: the share of the paths on which that row's plan ends with less money "
-            "than your plan.") in sec
-    assert "**After 10 years: a bad result and a good result.**" in sec
-    assert ("They are not the worst and the best paths: 8 paths in 10 end between the two."
-            in sec)
-    assert "**The biggest drop within 10 years.**" in sec
+    assert ("this is not the same as the difference between the two plans' medians. In "
+            "brackets: the probability that that row's plan ends with less money than your "
+            "plan, that is, the share of the paths on which it does.") in sec
+    assert ("**After 10 years: 10th and 90th percentiles.** Each cell shows the 10th percentile "
+            "and the 90th percentile; 8 paths in 10 end between the two.") in sec
+    assert "**After 1 year: median**, as in the first table but after 1 year" in sec
+    assert ("**Maximum drawdown within 10 years.** On each path, the maximum drawdown is the "
+            "largest fall in the value of Brokerage from a year-end high to a later year-end "
+            "low.") in sec
+    assert ("| Limit | Worst past year | Median | 90th percentile | 90th percentile, any stock "
+            "return | 99th percentile |") in sec
     assert 'from the table "Other limits for Brokerage", to compare with.' in sec
     assert "after that the Treasury bill rate of the past year the path is in" in sec
+    assert "Each cell shows the median after 10 years, as in the first table." in sec
     assert "AGG's own yearly returns" not in sec or "AGG's own yearly returns for" in sec
     assert "### More about the paths, and what they leave out" in sec
-    assert "- **Drops:** the simulated paths drop further than real decades did." in sec
+    assert ("- **Drawdowns:** the simulated paths have larger drawdowns than real decades did. "
+            "The 90th percentile of the S&P 500's own maximum drawdown within 10 years is ") in sec
     assert "stock_returns_to_simulate" in sec
     for old in ("share of paths", "typical", "stretch", "real years", "their money",
-                "its money"):
+                "its money", "middle result", "middle path", "Middle", "1 path in 10:",
+                "1 path in 100", "bad result", "good result", "biggest drop", "average year",
+                "Average single year", "1929-1932"):
         assert old not in sec, old
+
+
+def test_the_history_note_says_why_the_mean_is_below_the_median():
+    sim = {"history": {"first": 1928, "last": 2025, "stocks_compound": .1002}, "years": 10,
+           "paths": 10_000}
+    c = {"label": "History", "middle": .106, "mean": .1022, "low": .0245, "high": .1734}
+    assert plan_report._history_note(c, sim) == (
+        "**History:** the S&P 500's actual yearly returns, with dividends. Over 10 years, the "
+        "median path grows 10.6% a year. The mean of all 10,000 paths is 10.2% a year, close "
+        "to the S&P 500's compound annual growth rate of 10.0% over 1928-2025. The mean is "
+        "below the median because the distribution is skewed to the left: the 10th "
+        "percentile, 2.5% a year, is 8.1 points below the median, while the 90th percentile, "
+        "17.3% a year, is only 6.7 points above it.")
+    # skewed the other way
+    right = {**c, "middle": .10, "mean": .104, "low": .05, "high": .17}
+    assert ("The mean is above the median because the distribution is skewed to the right: the "
+            "90th percentile, 17.0% a year, is 7.0 points above the median, while the 10th "
+            "percentile, 5.0% a year, is only 5.0 points below it."
+            in plan_report._history_note(right, sim))
 
 
 def test_no_history_no_simulation(soon, hmarket):  # noqa: F811
