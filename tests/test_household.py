@@ -277,9 +277,10 @@ WHATIF = {"performed": True,
               "risk_profile": {
                   "performed": True, "sample_start": "2019-02-01", "sample_end": "2026-12-04",
                   "includes_2008": False, "limiting_ticker": "DBMF", "annualized_return": .11,
-                  "coverage_weight": 1.0, "n_sims": 20_000, "block_days": 126,
-                  "horizons": [{"horizon_years": 1, "median": .15, "prob_end_down": .14,
-                                "bad_5th": -.15, "severe_1st": -.29}]},
+                  "annualized_vol": .12, "coverage_weight": 1.0, "n_sims": 20_000,
+                  "block_days": 126,
+                  "horizons": [{"horizon_years": 1, "median": .15, "mean": .16,
+                                "prob_end_down": .14, "bad_5th": -.15, "severe_1st": -.29}]},
               "correlation": {
                   "performed": True, "sample_start": "2021-12-06", "sample_end": "2026-12-04",
                   "report_threshold": .5, "high_threshold": .85,
@@ -300,9 +301,11 @@ def test_check_report_explains_the_whatif_checks(example):
             "out 2008, because the price data of DBMF starts later. So the 5th and 1st "
             "percentiles below are probably too mild.") in md
     assert "with a block bootstrap: each path joins blocks of about 6 months of actual" in md
-    assert ("| After | Median | Probability of ending with less than you started | 5th "
+    assert ("| After | Median | Mean | Probability of ending with less than you started | 5th "
             "percentile | 1st percentile |") in md
-    assert "| 1 year | +15.0% | 14% | -15.0% | -29.0% |" in md
+    assert "| 1 year | +15.0% | +16.0% | 14% | -15.0% | -29.0% |" in md
+    assert ("Over that period, your money, as it is invested now, would have grown 11.0% a "
+            "year, with an annualized volatility (standard deviation) of 12.0%.") in md
     for old in ("Middle result", "Bad result", "1 path in 20", "bad results"):
         assert old not in md, old
     assert "| VOO and AAPL | +0.90 | nearly the same |" in md
