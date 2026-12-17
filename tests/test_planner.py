@@ -415,7 +415,20 @@ def test_other_loss_limits(example):
     assert mine["expected_gain"] == pytest.approx(example["expected_gain"]["after"])
     assert mine["tax_now"] == pytest.approx(example["tax_now"])
     text = plan_report.markdown(example)
-    assert "| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | -$870 |" in text
+    assert ("| 15% (yours) | 40.2% | -15.0% (2008) | -$130,364 | $45,140 | $55,634 | $66,128 | "
+            "-$870 |") in text
+    # the same gains over 3, 5 and 10 years: the one-year rate earned again each year
+    yours = next(r for r in rows if r["yours"])
+    assert [g["stocks_return"] for g in yours["gains"]] == [.07, .10, .13]
+    assert yours["gains"][0]["expected_gain"] == pytest.approx(yours["expected_gain"])
+    rate = yours["expected_gain"] / yours["your_money"]
+    assert yours["your_money"] * ((1 + rate) ** 10 - 1) == pytest.approx(572_864, abs=1)
+    assert ("| 15% (yours) | 7% | $142,571 | $250,382 | $572,864 |\n"
+            "|  | 10% | $177,808 | $316,117 | $747,163 |\n"
+            "|  | 13% | $213,854 | $384,904 | $940,194 |\n") in text
+    assert ("For example, with your plan and stocks at 7%, the gain in one year is $45,140, "
+            "which is 5.2% of your money; over 10 years it adds up to $572,864, not 10 times "
+            "$45,140.") in text
     assert ("- **Expected (mean) gain in one year:** $54,419 now, $45,140 after the trades. This "
             "is the mean gain of all your accounts together over one year, if the mean yearly "
             "return of stocks is 7% and cash and bond funds earn what they paid out over the "
@@ -426,7 +439,9 @@ def test_other_loss_limits(example):
             "what you withdraw from them goes to tax.") in text
     assert ("A lower limit means a smaller loss in a year like 2008, and a smaller expected "
             "(mean) gain in one year, counted as in the summary.") in text
-    assert "| Your loss in that year | Expected (mean) gain in one year | Tax due now |" in text
+    assert ("| Your loss in that year | Expected (mean) gain in one year, stocks at 7% | "
+            "Expected (mean) gain in one year, stocks at 10% | Expected (mean) gain in one "
+            "year, stocks at 13% | Tax due now |") in text
     assert "ordinary years" not in text and "Expected gain a year" not in text
 
 
@@ -712,26 +727,32 @@ def test_the_report_shows_each_group(soon):
     # losses by group: Brokerage, then the IRA
     assert "| 2022 | +0.9% | -13.1% | +0.9% | -15.7% |" in text
     # other loss limits: Brokerage's limit follows each row's
-    assert "| 5% | 21.5% | -5.0% (2008) | -$19,200 | -5.0% (2008) | $17,352 | $0 |" in text
+    assert ("| 5% | 21.5% | -5.0% (2008) | -$19,200 | -5.0% (2008) | $17,352 | $19,826 | "
+            "$22,299 | $0 |") in text
     assert ("The limit for Brokerage is the row's limit in every row, because it follows the "
             "limit for all your accounts together.") in text
     # other limits for Brokerage, the household at 15%
-    # no row sells or owes tax: those columns are left out
+    # the taxable accounts' table leaves out the tax due now and the stocks sold
     assert ("| Limit for Brokerage | In stocks | Worst past year | Loss in that year | "
-            "Expected (mean) gain in one year, all accounts |\n") in text
+            "Expected (mean) gain in one year, all accounts, stocks at 7% | Expected (mean) "
+            "gain in one year, all accounts, stocks at 10% | Expected (mean) gain in one year, "
+            "all accounts, stocks at 13% |\n") in text
     assert ("The columns \"In stocks\", \"Worst past year\" and \"Loss in that year\" are for "
-            "Brokerage alone. \"Expected (mean) gain in one year, all accounts\" is the mean "
-            "gain of all your accounts together over one year with that row's plan, if the mean "
-            "yearly return of stocks is 7% and cash and bond funds earn what they paid out over "
-            "the past year, as in the summary. The gain in taxable accounts is counted after the "
+            "Brokerage alone. The columns \"Expected (mean) gain in one year, all accounts\" "
+            "are the mean gain of all your accounts together over one year with that row's "
+            "plan, if the mean yearly return of stocks is 7%, 10% or 13% and cash and bond "
+            "funds earn what they paid out over the past year. The plan itself is worked out "
+            "with 7%, as in the summary; the other columns keep the same holdings. The gain "
+            "in taxable accounts is counted after the "
             "yearly tax on dividends and interest. In traditional accounts (IRA), gains and "
             "losses are counted at 71%, because 29% of what you withdraw from them goes to "
             "tax.") in text
-    assert "| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 |\n" in text
-    assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 |\n" in text
+    assert ("| 15% (yours) | 49.2% | -15.0% (2008) | -$14,975 | $20,870 | $26,714 | "
+            "$32,557 |\n") in text
+    assert "| none | 100.0% | -36.8% (2008) | -$36,800 | $21,347 | $27,194 | $33,041 |\n" in text
     assert ('The row marked "(yours)" is the plan in this report; the other rows are not '
-            'rounded to whole shares. No row sells stocks in your taxable accounts or has tax '
-            'due now. To use another limit') in text
+            'rounded to whole shares. To use another limit') in text
+    assert "| Limit for Brokerage | Mean yearly return of stocks | Gain over 3 years |" in text
     # aimed below their limit (what-if's daily data): the other rows were too
     assert "Like your plan, each row aims" not in text
     aimed = {**soon, "near": {**soon["near"], "limit_used": .146}}
