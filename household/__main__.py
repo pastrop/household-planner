@@ -322,7 +322,7 @@ def _ask_near_limit(hh, market, tax_budget: float | None, *, ask_rows: bool = Tr
 def _check(args) -> int:
     from .check import run_check
     from .market import YahooMarket
-    from .render import daily_text, money, pct, write, years_notes
+    from .render import daily_text, group_daily_text, money, pct, write, years_notes
 
     try:
         hh = schema.load(args.path)
@@ -365,6 +365,10 @@ def _check(args) -> int:
     daily = daily_text(res.get("whatif") or {}, limit)
     for line in notes + ([daily] if daily else []):
         print(line)
+    for g in res.get("whatif_groups") or []:
+        line = group_daily_text(g)
+        if line:
+            print(f"{line[0]}: {line[1]}")
     print()
     if res["companies"]["rows"]:
         c = res["companies"]["rows"][0]

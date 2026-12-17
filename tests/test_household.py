@@ -238,7 +238,11 @@ def test_check_report_is_in_whole_sentences(example):
             "tax.") in md
     # the expected returns are means
     assert "The expected (mean) yearly returns are rough figures: 7.0% for stocks," in md
-    assert "| Holding | Yield | Expected (mean) return a year |" in md
+    assert ("| Holding | Which return | Return a year | Yield | In a taxable account, after tax "
+            "|") in md
+    assert ("| AAPL | Expected (mean) | 7.00% | 0.31% | 6.94% | +4.44% | +4.50% | Taxable "
+            "account |\n|  | Last 10 years (CAGR) | 11.06% | | 11.00% | +8.50% | +8.56% | |") in md
+    assert "| BND | Expected (mean) | 4.14% | 4.14% | 2.94% | +0.44% | +1.64% |" in md
     assert ("- **Return of your money in past bad years:** -32.2% in 2008, +29.8% in 2020 and "
             "-20.4% in 2022. In 2008 and 2022, the loss is larger than your 15% limit.") in md
     assert "### 401(k), a traditional account: tax is due when you withdraw" in md
@@ -469,7 +473,7 @@ def _positions(hh, market):
     orig = check.run_whatif
 
     def spy(positions, s, total):
-        captured["positions"] = positions
+        captured.setdefault("positions", positions)     # the first call: every account
         return {"performed": False, "skipped_reason": "test"}
     check.run_whatif = spy
     try:
@@ -1044,3 +1048,143 @@ def test_yahoo_yield_fields():
     assert _yield({}, "EQUITY") == 0.0
     assert _yield({"yield": 0.041}, "MONEYMARKET") == pytest.approx(0.041)
     assert _yield({}, "ETF") is None
+
+
+# --------------------------------------------------------------------------
+# what-if on each group of accounts; each holding's own past growth
+# --------------------------------------------------------------------------
+def _calls(hh, market, **kw):
+    """Every what-if run of a check: (holdings, money checked, limit)."""
+    calls = []
+    orig = check.run_whatif
+
+    def spy(positions, s, total):
+        calls.append((sorted({p.symbol for p in positions}), round(total), s.limit))
+        return {"performed": False, "skipped_reason": "test"}
+    check.run_whatif = spy
+    try:
+        res = check.run_check(hh, market, today=TODAY, with_whatif=True, chains=CHAINS, **kw)
+    finally:
+        check.run_whatif = orig
+    return calls, res
+
+
+def test_check_runs_whatif_on_all_accounts_then_each_group(market):
+    hh = schema.parse({"settings": {"max_loss_in_one_year_all_accounts": "20%",
+                                    "max_loss_in_one_year_taxable_accounts": "5%",
+                                    "max_loss_in_one_year_retirement_accounts": "30%"},
+                       "accounts": [
+        {"name": "Taxable", "type": "taxable", "holdings": [{"symbol": "VOO", "value": 3000}]},
+        {"name": "IRA", "type": "traditional", "holdings": [{"symbol": "BND", "value": 10000}]},
+        {"name": "Roth", "type": "roth_ira", "holdings": [{"symbol": "QQQ", "value": 2000}]},
+    ]}, today=TODAY)
+    calls, res = _calls(hh, market)
+    assert calls == [(["BND", "QQQ", "VOO"], 12100, 0.20),
+                     (["VOO"], 3000, 0.05),
+                     (["BND", "QQQ"], 9100, 0.30)]
+    assert [(g["kind"], g["accounts"], g["limit"]) for g in res["whatif_groups"]] == [
+        ("taxable", ["Taxable"], 0.05), ("retirement", ["IRA", "Roth"], 0.30)]
+    # plan doesn't show the groups, so it doesn't run them
+    calls, res = _calls(hh, market, with_groups=False)
+    assert len(calls) == 1 and res["whatif_groups"] == []
+
+
+def test_a_group_without_its_own_limit_and_a_group_that_is_every_account(market, example):
+    # the example's taxable limit covers no account, and it sets no retirement limit
+    groups = check.account_groups(schema.load(EXAMPLE, today=TODAY))
+    assert groups == [{"kind": "taxable", "accounts": ["Brokerage"], "limit": None},
+                      {"kind": "retirement", "accounts": ["401(k)", "Roth IRA"], "limit": None}]
+    only = schema.parse({"accounts": [{"name": "IRA", "type": "traditional",
+                                       "holdings": [{"symbol": "BND", "value": 1000}]}]},
+                        today=TODAY)
+    assert check.account_groups(only) == []
+
+
+def _fake_whatif(worst: float) -> dict:
+    return {"performed": True, "alloc": {"VOO": 1.0}, "model_alloc": {"VOO": 1.0}, "notes": [],
+            "result": {
+                "loss_floor": {"performed": True, "worst_year": 2008,
+                               "worst_gross_annual_loss": worst, "organic_pass": False,
+                               "per_year": [{"year": 2008, "gross_annual_return": worst,
+                                             "gross_max_drawdown": -0.45,
+                                             "coverage_weight": 1.0, "ok": True,
+                                             "breaches_cap": True}]},
+                "risk_profile": {"performed": False, "skipped_reason": "test"},
+                "correlation": {"performed": False, "skipped_reason": "test"}}}
+
+
+def test_the_report_shows_all_accounts_then_each_group(example):
+    res = dict(example, whatif=_fake_whatif(-0.25), whatif_groups=[
+        {"kind": "taxable", "accounts": ["Brokerage"], "limit": 0.05, "your_money": 250000,
+         "whatif": _fake_whatif(-0.37)},
+        {"kind": "retirement", "accounts": ["401(k)", "Roth IRA"], "limit": None,
+         "your_money": 619500, "whatif": _fake_whatif(-0.10)}])
+    md = render.markdown(res)
+    assert ("- **Taxable accounts (Brokerage), with daily prices:** The worst year is 2008, "
+            "with a return of -37.0%. That is past the 5% limit for these accounts.") in md
+    assert ("- **Retirement accounts (401(k) and Roth IRA), with daily prices:** The worst year "
+            "is 2008, with a return of -10.0%.\n") in md
+    assert ("The checks are made on all your accounts together, then on your taxable accounts "
+            "(Brokerage) and your retirement accounts (401(k) and Roth IRA), each group on its "
+            "own.") in md
+    i, j, k = (md.index("### All your accounts"), md.index("### Taxable accounts: Brokerage"),
+               md.index("### Retirement accounts: 401(k) and Roth IRA"))
+    assert i < j < k
+    assert ("These accounts hold $250,000 of your money. The loss limit for these accounts "
+            "together is 5%.") in md
+    assert ("These accounts hold $619,500 of your money. No loss limit covers these accounts as "
+            "a group, so their years aren't checked against a limit.") in md
+    assert ("| Year | Return | Largest fall within the year | These accounts with price data | "
+            "Within the 5% limit? |") in md
+    assert "the most these accounts fell during the year from their highest point so far" in md
+    assert "#### How closely the holdings in these accounts move together" in md
+    assert "#### How closely your holdings move together" in md
+    assert "judged" not in md
+
+
+def _daily(years: float, growth: float = 0.10, end: str = "2026-12-04") -> pd.Series:
+    idx = pd.bdate_range(end=end, periods=int(years * 261))
+    days = (idx - idx[0]).days.to_numpy()
+    return pd.Series(100 * (1 + growth) ** (days / 365.25), index=idx)
+
+
+def test_past_growth_over_10_years_else_5_else_all_there_is():
+    x = check.past_growth(_daily(12))
+    assert x["years"] == 10 and x["full"] and x["rate"] == pytest.approx(0.10, abs=1e-3)
+    assert x["start"] == "2016-12-04" and x["end"] == "2026-12-04"
+    assert render.past_label(x) == "Last 10 years (CAGR)"
+    x = check.past_growth(_daily(7, 0.05))
+    assert x["years"] == 5 and x["full"] and x["rate"] == pytest.approx(0.05, abs=1e-3)
+    x = check.past_growth(_daily(4.6))
+    assert not x["full"] and x["years"] == pytest.approx(4.6, abs=0.01)
+    assert x["rate"] == pytest.approx(0.10, abs=1e-3)
+    assert render.past_label(x).startswith("Last 4.6 years (CAGR), since ")
+    assert check.past_growth(_daily(0.5)) is None
+    zero = _daily(12)
+    zero[zero.index <= pd.Timestamp("2016-12-04")] = 0.0
+    zero.iloc[0] = 100.0
+    assert check.past_growth(zero) is None          # a price of 0 on the first day counted
+    assert check.past_growth(None) is None
+
+
+def test_past_growth_only_for_stocks_and_funds_that_are_not_cash_or_bonds(example):
+    a = {r["symbol"]: r for r in example["after_tax"]}
+    assert a["BND"]["past"] is None and a["VUSXX"]["past"] is None
+    p = a["AAPL"]["past"]
+    assert p["years"] == 10 and p["rate"] == pytest.approx(0.1106, abs=1e-4)
+    # the same tax and inflation as the expected return
+    assert p["taxable_after_tax"] == pytest.approx(p["rate"] - a["AAPL"]["drag"])
+    assert p["tax_free_real"] == pytest.approx(p["rate"] - 0.025)
+
+
+def test_group_lines_keep_account_names_whole_and_show_when_all_accounts_fail(example):
+    res = dict(example, whatif={"performed": False, "skipped_reason": "what-if failed: X"},
+               whatif_groups=[{"kind": "taxable", "accounts": ["Taxable: joint"],
+                               "limit": 0.05, "your_money": 250000,
+                               "whatif": _fake_whatif(-0.37)}])
+    md = render.markdown(res)
+    assert ("- **Taxable accounts (Taxable: joint), with daily prices:** The worst year is "
+            "2008, with a return of -37.0%. That is past the 5% limit for these accounts.") in md
+    assert "### All your accounts\n\nThese checks didn't run, because what-if failed: X." in md
+    assert "### Taxable accounts: Taxable: joint" in md
+    assert "| 2008 | -37.0% | -45.0% | 100% | **no** |" in md

@@ -5,9 +5,10 @@ IRA and 401(k), Roth, HSA) and suggests trades that keep it within the loss
 limits you set, after tax.
 
 - **`check`** measures what you hold: losses in 2008, 2020 and 2022 (calendar
-  years, and what-if's daily-data check), companies counted through the funds
-  that hold them, the yearly tax on dividends and interest, and each holding's
-  return after tax and inflation.
+  years, and what-if's daily-data check on all accounts, the taxable accounts
+  and the retirement accounts), companies counted through the funds that hold
+  them, the yearly tax on dividends and interest, and each holding's return
+  after tax and inflation, beside its own growth over the last 10 years.
 - **`plan`** suggests trades across the accounts. A linear program (scipy)
   raises the expected growth after tax while keeping each group of accounts
   within its own loss limit: one for the retirement accounts and one for the

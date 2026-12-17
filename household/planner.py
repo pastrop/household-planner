@@ -1253,7 +1253,7 @@ def _near_check(hh_now: Household, nt: dict[str, Any], limit: float, market, tod
     sub = replace(hh_now, accounts=[a for a in hh_now.accounts if a.name in nt["accounts"]],
                   settings=replace(hh_now.settings, limit=min(limit, NO_LIMIT)), warnings=[])
     return K.run_check(sub, market, today=today, chains=chains,
-                       with_whatif=with_whatif and limit < NO_LIMIT)
+                       with_whatif=with_whatif and limit < NO_LIMIT, with_groups=False)
 
 
 def each_account_check(hh_now: Household, market, today, chains,
@@ -1270,7 +1270,8 @@ def each_account_check(hh_now: Household, market, today, chains,
         sub = replace(hh_now, accounts=[a], warnings=[],
                       settings=replace(hh_now.settings,
                                        limit=NO_LIMIT if limit is None else min(limit, NO_LIMIT)))
-        res = K.run_check(sub, market, today=today, chains=chains, with_whatif=True)
+        res = K.run_check(sub, market, today=today, chains=chains, with_whatif=True,
+                          with_groups=False)
         out.append({"account": a.name, "type": a.type, "value": res["totals"]["broker"],
                     "limit": limit, "covers": label, "together": len(names) > 1,
                     "whatif": res["whatif"]})
@@ -1329,7 +1330,8 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
     ret_group = rt or ({"accounts": r_names, "label": names_text(r_names)}
                        if not whole and r_names else None)
 
-    before = K.run_check(hh, market, today=today, with_whatif=with_whatif, chains=chains)
+    before = K.run_check(hh, market, today=today, with_whatif=with_whatif, chains=chains,
+                         with_groups=False)
     gids, assets, weights = _setup(hh, market, today, chains)
 
     def run(limit: float, budget: float | None, settings=None, hold=None,
@@ -1355,7 +1357,7 @@ def make_plan(hh: Household, market, *, today: _dt.date | None = None,
         trades, cash_left = trades_from(assets, sol)
         hh_after = after_household(hh, assets, trades, cash_left, today)
         after = K.run_check(hh_after, market, today=today, with_whatif=with_whatif,
-                            chains=chains)
+                            chains=chains, with_groups=False)
         near_after = (_near_check(hh_after, nt, near_target, market, today, with_whatif,
                                   chains) if nt else None)
         ret_after = (_near_check(hh_after, rt, ret_target, market, today, with_whatif,

@@ -112,6 +112,13 @@ def fund_yield_lines(rows: list[dict[str, Any]], treasury: dict[str, Any]) -> li
     return out + [""]
 
 
+def past_label(x: dict[str, Any]) -> str:
+    """'Last 10 years (CAGR)', or 'Last 4.6 years (CAGR), since 3 May 2022'."""
+    if x.get("full"):
+        return f"Last {x['years']:.0f} years (CAGR)"
+    return f"Last {x['years']:.1f} years (CAGR), since {day_text(x['start'])}"
+
+
 def _split_and(split: dict[str, float]) -> str:
     """'54% US stocks, 36% international stocks, 8% bonds and 2% cash'."""
     parts = [f"{f:.0%} {GROUP_TEXT[g]}" for g, f in sorted(split.items(), key=lambda kv: -kv[1])
@@ -187,6 +194,25 @@ def daily_text(wi: dict[str, Any], limit: float, see: str | None = None) -> str 
     return text
 
 
+def group_daily_text(g: dict[str, Any]) -> tuple[str, str] | None:
+    """('Taxable accounts (A and B), with daily prices', 'the worst year is 2008, with a
+    return of -14.1%. That is past the 1% limit for these accounts.'): the label and
+    the sentences, apart, since account names may hold any text.  None when the
+    check didn't run."""
+    wi = g.get("whatif") or {}
+    lf = ((wi.get("result") or {}).get("loss_floor") or {}) if wi.get("performed") else {}
+    if not lf.get("performed") or lf.get("worst_gross_annual_loss") is None:
+        return None
+    head = f"{GROUP_HEADS[g['kind']]} ({_and(g['accounts'])}), with daily prices"
+    text = (f"the worst year is {lf.get('worst_year')}, with a return of "
+            f"{pct(lf['worst_gross_annual_loss'], True)}.")
+    if g.get("limit") is not None:
+        text += (f" That is within the {_lim(g['limit'])} limit for these accounts."
+                 if lf.get("organic_pass")
+                 else f" That is past the {_lim(g['limit'])} limit for these accounts.")
+    return head, text
+
+
 SKIPPED = {"turned off (--no-whatif)": "you turned them off with --no-whatif",
            "no stress year had adequate data coverage to judge":
                "no past bad year has price data for enough of your money",
@@ -223,8 +249,9 @@ def _daily_years(push, lf: dict[str, Any], limit: float, *, level: str = "###",
         push(f"This check didn't run, because {_skipped(lf)}.")
         push("")
         return
+    its = "their" if whose.startswith("these ") else "its"
     push(f"The return of {whose} over each calendar year, with each holding's share kept the "
-         f"same every day. \"Largest fall\" is the most {whose} fell during the year from its "
+         f"same every day. \"Largest fall\" is the most {whose} fell during the year from {its} "
          f"highest point so far. A year in which price data covers less than 90% of {whose} "
          f"isn't counted.")
     push("")
@@ -316,8 +343,9 @@ def _simulation(push, risk: dict[str, Any], *, level: str = "###", whose: str = 
     push("")
 
 
-def _together(push, corr: dict[str, Any]) -> None:
-    push("### How closely your holdings move together")
+def _together(push, corr: dict[str, Any], *, level: str = "###",
+              whose: str = "your holdings") -> None:
+    push(f"{level} How closely {whose} move together")
     push("")
     if not corr.get("performed"):
         push(f"This check didn't run, because {_skipped(corr)}.")
@@ -355,21 +383,25 @@ def _together(push, corr: dict[str, Any]) -> None:
     push("")
 
 
-def _whatif_section(push, res: dict[str, Any], limit: float) -> None:
-    wi = res.get("whatif") or {}
-    push("## Checks with daily prices (what-if)")
-    push("")
+GROUP_HEADS = {"taxable": "Taxable accounts", "retirement": "Retirement accounts"}
+
+
+def _group_limit_text(g: dict[str, Any]) -> str:
+    if g["limit"] is None:
+        return ("No loss limit covers these accounts as a group, so their years aren't checked "
+                "against a limit.")
+    return f"The loss limit for these accounts together is {_lim(g['limit'])}."
+
+
+def _whatif_one(push, wi: dict[str, Any], limit: float, *, level: str, whose: str,
+                owner: str, invested: str, holdings: str) -> None:
+    """One set of what-if checks: the shares, the past bad years, the simulation and
+    how the holdings move together."""
     if not wi.get("performed"):
         push(f"These checks didn't run, because {_skipped(wi)}.")
         push("")
         return
-    push("The what-if tool checks your money again, from daily prices. It counts each holding by "
-         "its share of your money and keeps those shares the same every day, as if you sold a "
-         "little of what rose and bought a little of what fell each day. In the first two checks "
-         "below, a holding whose price data doesn't reach back to 2008 is replaced, in every "
-         "year, by a similar fund with a longer history.")
-    push("")
-    push(f"- **Each holding's share of your money:** {shares_text(wi['alloc'])}.")
+    push(f"- **Each holding's share of {whose}:** {shares_text(wi['alloc'])}.")
     if wi["model_alloc"] != wi["alloc"]:
         push(f"- **The same, with the funds that stand in for holdings:** "
              f"{shares_text(wi['model_alloc'])}.")
@@ -377,9 +409,54 @@ def _whatif_section(push, res: dict[str, Any], limit: float) -> None:
         push(f"- {n}")
     push("")
     out = wi.get("result") or {}
-    _daily_years(push, out.get("loss_floor") or {}, limit)
-    _simulation(push, out.get("risk_profile") or {})
-    _together(push, out.get("correlation") or {})
+    _daily_years(push, out.get("loss_floor") or {}, limit, level=level, whose=whose,
+                 owner=owner)
+    _simulation(push, out.get("risk_profile") or {}, level=level, whose=whose,
+                invested=invested)
+    _together(push, out.get("correlation") or {}, level=level, whose=holdings)
+
+
+def _whatif_section(push, res: dict[str, Any], limit: float) -> None:
+    wi = res.get("whatif") or {}
+    groups = res.get("whatif_groups") or []
+    push("## Checks with daily prices (what-if)")
+    push("")
+    if not wi.get("performed") and not any((g["whatif"] or {}).get("performed")
+                                           for g in groups):
+        push(f"These checks didn't run, because {_skipped(wi)}.")
+        push("")
+        return
+    text = ("The what-if tool checks your money again, from daily prices. It counts each "
+            "holding by its share of the money checked and keeps those shares the same every "
+            "day, as if you sold a little of what rose and bought a little of what fell each "
+            "day. In the first two checks of each part, a holding whose price data doesn't "
+            "reach back to 2008 is replaced, in every year, by a similar fund with a longer "
+            "history.")
+    if groups:
+        text += (" The checks are made on all your accounts together, then on "
+                 + _and([f"your {GROUP_HEADS[g['kind']].lower()} "
+                         f"({_and(g['accounts'])})" for g in groups])
+                 + (", each group on its own." if len(groups) > 1 else " on their own."))
+    push(text)
+    push("")
+    if not groups:
+        _whatif_one(push, wi, limit, level="###", whose="your money", owner="your",
+                    invested="as it is invested now", holdings="your holdings")
+        return
+    push("### All your accounts")
+    push("")
+    _whatif_one(push, wi, limit, level="####", whose="your money", owner="your",
+                invested="as it is invested now", holdings="your holdings")
+    for g in groups:
+        push(f"### {GROUP_HEADS[g['kind']]}: {_and(g['accounts'])}")
+        push("")
+        push(f"These accounts hold {money(g['your_money'])} of your money. "
+             f"{_group_limit_text(g)}")
+        push("")
+        _whatif_one(push, g["whatif"], NO_LIMIT if g["limit"] is None else g["limit"],
+                    level="####", whose="these accounts", owner="the",
+                    invested="as they are invested now",
+                    holdings="the holdings in these accounts")
 
 
 def markdown(res: dict[str, Any]) -> str:
@@ -430,6 +507,10 @@ def markdown(res: dict[str, Any]) -> str:
                        see="\"Past bad years, with daily prices\" below")
     push(" ".join([f"- **Return of your money in past bad years:** {rets}."]
                   + years_notes(st, limit) + ([daily] if daily else [])))
+    for g in res.get("whatif_groups") or []:
+        line = group_daily_text(g)
+        if line:
+            push(f"- **{line[0]}:** {line[1][0].upper() + line[1][1:]}")
     comp = res["companies"]["rows"]
     if comp:
         c = comp[0]
@@ -635,16 +716,30 @@ def markdown(res: dict[str, Any]) -> str:
          f"grows at the full rate, because the tax due when you withdraw it is already taken "
          f"off your money.")
     push("")
-    push("| Holding | Yield | Expected (mean) return a year | In a taxable account, "
-         "after tax | "
+    if any(r.get("past") for r in res["after_tax"]):
+        push("For each stock and each fund that isn't a cash or bond fund, a second row shows "
+             "how much it actually grew a year (CAGR) over the last 10 years, with dividends "
+             "reinvested, from Yahoo's daily prices. If its prices don't reach back 10 years, "
+             "the row covers the last 5 years; if they don't reach back 5 either, it covers all "
+             "the years there are. The tax and inflation columns of that row are worked out the "
+             "same way, with today's yield and inflation. The `plan` command uses only the "
+             "expected (mean) return.")
+        push("")
+    push("| Holding | Which return | Return a year | Yield | In a taxable account, after tax | "
          "The same, after inflation | In other accounts, after inflation | Held in |")
-    push("|---|---:|---:|---:|---:|---:|---|")
+    push("|---|---|---:|---:|---:|---:|---:|---|")
     for r in res["after_tax"]:
         held = _and([ACCOUNT_TYPE.get(t, t) for t in r["held_in"]])
         held = held[0].upper() + held[1:] + " account" + ("s" if len(r["held_in"]) > 1 else "")
-        push(f"| {r['symbol']} | {pct(r['yield'], digits=2)} | {pct(r['expected'], digits=2)} | "
+        push(f"| {r['symbol']} | Expected (mean) | {pct(r['expected'], digits=2)} | "
+             f"{pct(r['yield'], digits=2)} | "
              f"{pct(r['taxable_after_tax'], digits=2)} | {pct(r['taxable_real'], True, 2)} | "
              f"{pct(r['tax_free_real'], True, 2)} | {held} |")
+        x = r.get("past")
+        if x:
+            push(f"|  | {past_label(x)} | {pct(x['rate'], digits=2)} | | "
+                 f"{pct(x['taxable_after_tax'], digits=2)} | {pct(x['taxable_real'], True, 2)} | "
+                 f"{pct(x['tax_free_real'], True, 2)} | |")
     push("")
     L.extend(fund_yield_lines(res.get("fund_yields") or [], res.get("treasury") or {}))
 

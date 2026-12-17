@@ -12,7 +12,10 @@ then measures the household as a whole:
     holding's return after tax and after inflation;
   * warnings;
   * what-if's checks (daily-data stress years, simulation, correlations) on
-    the household as one set of weights.
+    the household as one set of weights, then on the taxable accounts and on the
+    retirement accounts, each group as one set of weights;
+  * each stock fund's and stock's own yearly growth over the last 10 years (or 5),
+    beside the expected return the tool uses.
 """
 from __future__ import annotations
 
@@ -22,18 +25,22 @@ import io
 import os
 import sys
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 import pandas as pd
 
 from . import classify as C
 from . import tax as T
-from .schema import NO_LIMIT, TAX_FREE_TYPES, Account, Holding, Household, InputError
+from .schema import (NO_LIMIT, TAX_FREE_TYPES, Account, Holding, Household, InputError,
+                     near_term_names, retirement_names)
 
 STRESS_YEARS = (2008, 2020, 2022)       # the same years as what-if's loss_floor
 MIN_COVERAGE = 0.90                     # a year with less data than this is not judged
 YEAR_END_SLACK = 10                     # days: a close this near 31 December counts as year-end
+PAST_YEARS = (10, 5)                    # each stock and stock fund's own past growth: over
+                                        # the last 10 years, or 5 if its data is shorter
+MIN_PAST_YEARS = 1.0                    # with less data than this, no past growth is shown
 WASH_DAYS = 30
 STALE_PRICE_DAYS = 7
 
@@ -54,6 +61,7 @@ class Position:
     own_covers: bool = False            # own prices reach back to the oldest stress year
     returns: dict[int, float | None] = field(default_factory=dict)
     sources: dict[int, str] = field(default_factory=dict)
+    past: dict[str, Any] | None = None  # its own growth a year over the last 10 (or 5) years
 
     @property
     def symbol(self) -> str:
@@ -79,6 +87,39 @@ def year_return(ser: pd.Series | None, year: int) -> float | None:
     if a is None or b is None or a <= 0:
         return None
     return b / a - 1
+
+
+def past_growth(ser: pd.Series | None) -> dict[str, Any] | None:
+    """Growth a year (CAGR) of a price series that has dividends reinvested, over
+    the last 10 years; over the last 5 if the data doesn't reach back 10; over all
+    of it if it doesn't reach back 5 either, as long as that is at least a year.
+    None without that much data."""
+    s = ser.dropna() if ser is not None else None
+    if s is None or s.empty or s.iloc[0] <= 0:
+        return None
+    end = s.index[-1]
+    for n in PAST_YEARS:
+        day = end - pd.DateOffset(years=n)
+        if s.index[0] <= day:               # the last close on or before that day
+            a = float(s.loc[:day].iloc[-1])
+            if a <= 0:
+                return None
+            return {"rate": (float(s.iloc[-1]) / a) ** (1 / n) - 1, "years": float(n),
+                    "start": day.date().isoformat(), "end": end.date().isoformat(),
+                    "full": True}
+    years = (end - s.index[0]).days / 365.25
+    if years < MIN_PAST_YEARS:
+        return None
+    return {"rate": (float(s.iloc[-1]) / float(s.iloc[0])) ** (1 / years) - 1, "years": years,
+            "start": s.index[0].date().isoformat(), "end": end.date().isoformat(),
+            "full": False}
+
+
+def _has_stocks(r: C.Recognition) -> bool:
+    """A holding whose expected return is a rough figure for its asset class (stocks,
+    real estate, commodities), not what its bonds yield today."""
+    return (r.kind not in ("money_market", "cash", "unknown") and bool(r.split)
+            and not r.split.keys() <= {"bonds", "cash"})
 
 
 def _blend_return(px: pd.DataFrame, tickers: dict[str, float], year: int) -> float | None:
@@ -114,11 +155,17 @@ def build_positions(hh: Household, market, *, today: _dt.date, chains: dict | No
     px = market.prices(own)
     _values(positions, px, s, today, warnings)
     _history(positions, market, px, chains, warnings)
+    for p in positions:
+        if _has_stocks(p.rec) and p.rec.meta_symbol == p.symbol and p.symbol in px.columns:
+            p.past = past_growth(px[p.symbol])
     return positions
 
 
 def run_check(hh: Household, market, *, today: _dt.date | None = None,
-              with_whatif: bool = True, chains: dict | None = None) -> dict[str, Any]:
+              with_whatif: bool = True, chains: dict | None = None,
+              with_groups: bool = True) -> dict[str, Any]:
+    """``with_groups``: also run what-if on the taxable and the retirement accounts,
+    each group on its own (the check report shows them; `plan` doesn't)."""
     today = today or _dt.date.today()
     s = hh.settings
     warnings: list[str] = list(hh.warnings)
@@ -152,7 +199,42 @@ def run_check(hh: Household, market, *, today: _dt.date | None = None,
     result["warnings"] = list(dict.fromkeys(warnings))
     result["whatif"] = (run_whatif(positions, s, total_your) if with_whatif
                         else {"performed": False, "skipped_reason": "turned off (--no-whatif)"})
+    result["whatif_groups"] = (whatif_groups(hh, positions) if with_whatif and with_groups
+                               else [])
     return result
+
+
+def account_groups(hh: Household) -> list[dict[str, Any]]:
+    """The taxable accounts and the other (retirement) accounts, each with the loss
+    limit `plan` gives exactly those accounts (None: no limit covers them as a
+    group).  A group that is empty, or that is every account, is left out."""
+    s, every = hh.settings, [a.name for a in hh.accounts]
+    near = s.limit if s.near_term_limit is None else s.near_term_limit
+    limits = [(near_term_names(s, hh.accounts), near),
+              (retirement_names(s, hh.accounts), s.retirement_limit)]
+    out = []
+    for kind, taxable in (("taxable", True), ("retirement", False)):
+        names = [a.name for a in hh.accounts if a.taxable == taxable]
+        if not names or names == every:
+            continue
+        limit = next((lim for n, lim in limits if n == names), None)
+        out.append({"kind": kind, "accounts": names,
+                    "limit": None if limit is None or limit >= NO_LIMIT else limit})
+    return out
+
+
+def whatif_groups(hh: Household, positions: list[Position]) -> list[dict[str, Any]]:
+    """What-if's checks on each group of accounts as one set of weights, judged
+    against the group's own limit."""
+    out = []
+    for g in account_groups(hh):
+        mine = [p for p in positions if p.account.name in g["accounts"]]
+        total = sum(p.your_value for p in mine)
+        s = replace(hh.settings, limit=NO_LIMIT if g["limit"] is None else g["limit"])
+        wi = (run_whatif(mine, s, total) if total > 0 else
+              {"performed": False, "skipped_reason": "no allocations to check"})
+        out.append({**g, "your_money": total, "whatif": wi})
+    return out
 
 
 def _values(positions: list[Position], px: pd.DataFrame, s, today, warnings) -> None:
@@ -451,8 +533,13 @@ def _after_tax(positions, s) -> list[dict[str, Any]]:
         seen.add(p.symbol)
         a = T.after_tax(p.rec, s)
         accounts = sorted({q.account.type for q in positions if q.symbol == p.symbol})
+        past = None
+        if p.past is not None:      # the same columns, from its own past growth
+            r = p.past["rate"]
+            past = {**p.past, "taxable_after_tax": r - a["drag"],
+                    "taxable_real": r - a["drag"] - s.inflation, "tax_free_real": r - s.inflation}
         out.append({"symbol": p.symbol, "yield": p.rec.yield_, "income": p.rec.income_label,
-                    "held_in": accounts, **a})
+                    "held_in": accounts, **a, "past": past})
     return out
 
 

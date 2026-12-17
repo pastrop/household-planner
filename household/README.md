@@ -20,11 +20,23 @@ parts that take a lot of lookups or arithmetic by hand:
   56.9% in 2008), not its index's. Any holding without 2008 data gets a
   long-history stand-in.
 - **Checks with daily prices (what-if).** The what-if tool's checks, run
-  unchanged on the whole household: the past bad years with daily prices, a
-  simulation of the next years, and how closely the holdings move together.
-  The report explains each one in plain words.
+  unchanged on the whole household, then on the taxable accounts and on the
+  other (retirement) accounts, each group on its own: the past bad years with
+  daily prices, a simulation of the next years, and how closely the holdings
+  move together. A group's years are checked against the limit `plan` gives
+  exactly those accounts (`max_loss_in_one_year_taxable_accounts`,
+  `max_loss_in_one_year_retirement_accounts`); if no limit covers exactly that
+  group, its years aren't checked against one. A group that is every account
+  isn't repeated. The report explains each check in plain words.
 - **Tax and returns.** It shows the yearly tax on dividends and interest in
   taxable accounts, and each holding's return after tax and after inflation.
+  Each stock and each fund that isn't a cash or bond fund gets a second row:
+  its own growth a year (CAGR) over the last 10 years, with dividends
+  reinvested (Yahoo's adjusted daily closes). If its prices don't reach back
+  10 years, the row covers the last 5; if they don't reach back 5 either, all
+  the years there are (at least one), with the start date shown. The tax and
+  inflation columns of that row use today's yield and inflation. `plan` uses
+  only the expected (mean) return.
 - **Warnings.** These cover the wash-sale rule (same ticker only in H1),
   purchases less than a year old, and companies above 10% of your money.
 
@@ -694,7 +706,8 @@ For each account the report shows:
   and 10 years (`horizon_years_for_whatif_checks`, 5 by default, sets these).
 
 The check report's "Checks with daily prices (what-if)" runs the same two
-checks on all your accounts together. Earlier versions showed a simulation of
+checks, and the correlations, on all your accounts together, then on the
+taxable accounts and on the retirement accounts. Earlier versions showed a simulation of
 other limits over 10 years here, with stock returns scaled to rates such as 7%,
 12% and 15%; it was taken out. A file that still sets
 `stock_returns_to_simulate` gets a note that the setting is no longer used.
