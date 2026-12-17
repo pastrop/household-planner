@@ -1171,3 +1171,16 @@ def test_past_growth_only_for_stocks_and_funds_that_are_not_cash_or_bonds(exampl
     # the same tax and inflation as the expected return
     assert p["taxable_after_tax"] == pytest.approx(p["rate"] - a["AAPL"]["drag"])
     assert p["tax_free_real"] == pytest.approx(p["rate"] - 0.025)
+
+
+def test_group_lines_keep_account_names_whole_and_show_when_all_accounts_fail(example):
+    res = dict(example, whatif={"performed": False, "skipped_reason": "what-if failed: X"},
+               whatif_groups=[{"kind": "taxable", "accounts": ["Taxable: joint"],
+                               "limit": 0.05, "your_money": 250000,
+                               "whatif": _fake_whatif(-0.37)}])
+    md = render.markdown(res)
+    assert ("- **Taxable accounts (Taxable: joint), with daily prices:** The worst year is "
+            "2008, with a return of -37.0%. That is past the 5% limit for these accounts.") in md
+    assert "### All your accounts\n\nThese checks didn't run, because what-if failed: X." in md
+    assert "### Taxable accounts: Taxable: joint" in md
+    assert "| 2008 | -37.0% | -45.0% | 100% | **no** |" in md

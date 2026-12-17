@@ -368,7 +368,7 @@ def _check(args) -> int:
     for g in res.get("whatif_groups") or []:
         line = group_daily_text(g)
         if line:
-            print(line)
+            print(f"{line[0]}: {line[1]}")
     print()
     if res["companies"]["rows"]:
         c = res["companies"]["rows"][0]

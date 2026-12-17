@@ -194,22 +194,23 @@ def daily_text(wi: dict[str, Any], limit: float, see: str | None = None) -> str 
     return text
 
 
-def group_daily_text(g: dict[str, Any]) -> str | None:
-    """'Taxable accounts (A and B), with daily prices: the worst year is 2008, with a
-    return of -14.1%. That is past the 1% limit for these accounts.'  None when the
+def group_daily_text(g: dict[str, Any]) -> tuple[str, str] | None:
+    """('Taxable accounts (A and B), with daily prices', 'the worst year is 2008, with a
+    return of -14.1%. That is past the 1% limit for these accounts.'): the label and
+    the sentences, apart, since account names may hold any text.  None when the
     check didn't run."""
     wi = g.get("whatif") or {}
     lf = ((wi.get("result") or {}).get("loss_floor") or {}) if wi.get("performed") else {}
     if not lf.get("performed") or lf.get("worst_gross_annual_loss") is None:
         return None
-    text = (f"{GROUP_HEADS[g['kind']]} ({_and(g['accounts'])}), with daily prices: the worst "
-            f"year is {lf.get('worst_year')}, with a return of "
+    head = f"{GROUP_HEADS[g['kind']]} ({_and(g['accounts'])}), with daily prices"
+    text = (f"the worst year is {lf.get('worst_year')}, with a return of "
             f"{pct(lf['worst_gross_annual_loss'], True)}.")
     if g.get("limit") is not None:
         text += (f" That is within the {_lim(g['limit'])} limit for these accounts."
                  if lf.get("organic_pass")
                  else f" That is past the {_lim(g['limit'])} limit for these accounts.")
-    return text
+    return head, text
 
 
 SKIPPED = {"turned off (--no-whatif)": "you turned them off with --no-whatif",
@@ -420,7 +421,8 @@ def _whatif_section(push, res: dict[str, Any], limit: float) -> None:
     groups = res.get("whatif_groups") or []
     push("## Checks with daily prices (what-if)")
     push("")
-    if not wi.get("performed"):
+    if not wi.get("performed") and not any((g["whatif"] or {}).get("performed")
+                                           for g in groups):
         push(f"These checks didn't run, because {_skipped(wi)}.")
         push("")
         return
@@ -508,8 +510,7 @@ def markdown(res: dict[str, Any]) -> str:
     for g in res.get("whatif_groups") or []:
         line = group_daily_text(g)
         if line:
-            head, rest = line.split(": ", 1)
-            push(f"- **{head}:** {rest[0].upper() + rest[1:]}")
+            push(f"- **{line[0]}:** {line[1][0].upper() + line[1][1:]}")
     comp = res["companies"]["rows"]
     if comp:
         c = comp[0]
