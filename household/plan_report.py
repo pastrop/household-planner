@@ -999,7 +999,7 @@ def _grown(x: dict[str, Any], gain: float, years: int) -> float:
 def _push_years_ahead(push, rows: list[dict[str, Any]], labels: list[str], head: str) -> None:
     """The gain columns of a table of other limits over 3, 5 and 10 years."""
     yours = next((x for x in rows if x["yours"]), rows[0])
-    first = yours["gains"][0]
+    first = next(g for g in yours["gains"] if g.get("yours"))
     rate = first["expected_gain"] / yours["your_money"] if yours["your_money"] > 0 else 0.0
     push("**The same gains over " + _and([str(n) for n in YEARS_AHEAD]) + " years.** "
          "Each number is the mean gain of all your accounts together over that many years, "

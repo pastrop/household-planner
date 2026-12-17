@@ -1783,12 +1783,13 @@ def gains_at_stock_returns(assets: list[Asset], after: dict[int, float], s
                            ) -> list[dict[str, float]]:
     """The expected gain in one year of the same holdings at your mean yearly return
     of stocks and at OTHER_STOCK_RETURNS (the holdings stay as planned; only the
-    return of stocks changes)."""
-    mine = s.expected_returns["stocks"]
+    return of stocks changes), lowest return first.  ``yours`` marks your own
+    return, which is not always the first."""
+    mine = round(s.expected_returns["stocks"], 6)
     out = []
-    for r in sorted({round(mine, 6), *OTHER_STOCK_RETURNS}):
+    for r in sorted({mine, *OTHER_STOCK_RETURNS}):
         s_r = replace(s, expected_returns={**s.expected_returns, "stocks": r})
-        out.append({"stocks_return": r,
+        out.append({"stocks_return": r, "yours": r == mine,
                     "expected_gain": summary_numbers(assets, after, s_r)["expected_gain"]})
     return out
 
