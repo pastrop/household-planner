@@ -1160,6 +1160,10 @@ def test_past_growth_over_10_years_else_5_else_all_there_is():
     assert x["rate"] == pytest.approx(0.10, abs=1e-3)
     assert render.past_label(x).startswith("Last 4.6 years (CAGR), since ")
     assert check.past_growth(_daily(0.5)) is None
+    zero = _daily(12)
+    zero[zero.index <= pd.Timestamp("2016-12-04")] = 0.0
+    zero.iloc[0] = 100.0
+    assert check.past_growth(zero) is None          # a price of 0 on the first day counted
     assert check.past_growth(None) is None
 
 

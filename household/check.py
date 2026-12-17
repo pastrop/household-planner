@@ -102,6 +102,8 @@ def past_growth(ser: pd.Series | None) -> dict[str, Any] | None:
         day = end - pd.DateOffset(years=n)
         if s.index[0] <= day:               # the last close on or before that day
             a = float(s.loc[:day].iloc[-1])
+            if a <= 0:
+                return None
             return {"rate": (float(s.iloc[-1]) / a) ** (1 / n) - 1, "years": float(n),
                     "start": day.date().isoformat(), "end": end.date().isoformat(),
                     "full": True}
