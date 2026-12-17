@@ -420,6 +420,7 @@ def test_other_loss_limits(example):
     # the same gains over 3, 5 and 10 years: the one-year rate earned again each year
     yours = next(r for r in rows if r["yours"])
     assert [g["stocks_return"] for g in yours["gains"]] == [.07, .10, .13]
+    assert [g["yours"] for g in yours["gains"]] == [True, False, False]
     assert yours["gains"][0]["expected_gain"] == pytest.approx(yours["expected_gain"])
     rate = yours["expected_gain"] / yours["your_money"]
     assert yours["your_money"] * ((1 + rate) ** 10 - 1) == pytest.approx(572_864, abs=1)
@@ -1569,3 +1570,18 @@ def test_the_old_simulation_setting_is_ignored_with_a_note(tmp_path, market, mon
     assert ("In your file's settings, \"stock_returns_to_simulate\" is no longer used, because "
             "the plan report's simulation of other limits over 10 years was taken out. You can "
             "delete this line.") in capsys.readouterr().out
+
+
+def test_the_years_ahead_example_uses_your_own_stocks_return():
+    """With a stocks return above 10%, yours is not the first gain column."""
+    lines = []
+    row = {"yours": True, "your_money": 100_000.0, "expected_gain": 6_000.0,
+           "gains": [{"stocks_return": .10, "yours": False, "expected_gain": 5_000.0},
+                     {"stocks_return": .12, "yours": True, "expected_gain": 6_000.0},
+                     {"stocks_return": .13, "yours": False, "expected_gain": 6_500.0}]}
+    plan_report._push_years_ahead(lines.append, [row], ["10% (yours)"], "Limit")
+    text = "\n".join(lines)
+    assert ("For example, with your plan and stocks at 12%, the gain in one year is $6,000, "
+            "which is 6.0% of your money; over 10 years it adds up to $79,085, not 10 times "
+            "$6,000.") in text
+    assert "|  | 12% | $19,102 | $33,823 | $79,085 |" in text
