@@ -239,7 +239,7 @@ def test_check_report_is_in_whole_sentences(example):
     # the expected returns are means
     assert "The expected (mean) yearly returns are rough figures: 7.0% for stocks," in md
     assert ("| Holding | Which return | Return a year | Yield | In a taxable account, after tax "
-            "| The same, after inflation | In IRA accounts, after inflation | Held in |") in md
+            "| The same, after inflation | In retirement accounts, after inflation | Held in |") in md
     assert ("| AAPL | Expected (mean) | 7.00% | 0.31% | 6.94% | +4.44% | +4.50% | Taxable "
             "account |\n|  | Last 10 years (CAGR) | 11.06% | | 11.00% | +8.50% | +8.56% | |") in md
     assert "| BND | Expected (mean) | 4.14% | 4.14% | 2.94% | +0.44% | +1.64% |" in md

@@ -726,7 +726,7 @@ def markdown(res: dict[str, Any]) -> str:
              "expected (mean) return.")
         push("")
     push("| Holding | Which return | Return a year | Yield | In a taxable account, after tax | "
-         "The same, after inflation | In IRA accounts, after inflation | Held in |")
+         "The same, after inflation | In retirement accounts, after inflation | Held in |")
     push("|---|---|---:|---:|---:|---:|---:|---|")
     for r in res["after_tax"]:
         held = _and([ACCOUNT_TYPE.get(t, t) for t in r["held_in"]])
