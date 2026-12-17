@@ -365,10 +365,13 @@ def markdown(res: dict[str, Any]) -> str:
         push("| Limit for all your accounts | Your money in stocks | Your worst past year | "
              "Your loss in that year | "
              + "".join(f"Worst past year for {g['label']} | " for g in with_g)
-             + "Expected (mean) gain in one year | Tax due now |")
-        push("|---|---:|---:|---:|" + "---:|" * len(with_g) + "---:|---:|")
+             + _gain_heads(rows).replace(", all accounts,", ",").lstrip() + " Tax due now |")
+        push("|---|---:|---:|---:|" + "---:|" * len(with_g)
+             + "---:|" * len(rows[0]["gains"]) + "---:|")
+        labels = []
         for x in rows:
             lim = pct(x["limit"], digits=0) + (" (yours)" if x["yours"] else "")
+            labels.append(lim)
             worst = x.get("worst")
             loss = None if worst is None else worst * x["your_money"]
             year = f"{pct(worst, True)} ({x['worst_year']})" if worst is not None else "—"
@@ -378,7 +381,7 @@ def markdown(res: dict[str, Any]) -> str:
                 g_years += (f"{pct(gx['worst'], True)} ({gx['worst_year']}) | "
                             if gx.get("worst") is not None else "— | ")
             push(f"| {lim} | {pct(x['stocks_share'])} | {year} | {money(loss)} | "
-                 + g_years + f"{money(x['expected_gain'])} | {money(x['tax_now'])} |")
+                 + g_years + _gain_cells(x).lstrip() + f" {money(x['tax_now'])} |")
         push("")
         note = _rows_note(res.get("limit_margin", 0), rows)
         for g in with_g:
@@ -387,8 +390,12 @@ def markdown(res: dict[str, Any]) -> str:
                      f" The limit for {g['label']} is the row's limit in every row, because "
                      f"it follows the limit for all your accounts together.")
         push(note + " The loss in dollars is that year's return applied to what your money "
-                    "is worth today.")
+                    "is worth today. The gain columns use a mean yearly return of stocks of "
+                    + _returns_text(rows) + "; the plan itself is worked out with "
+                    + pct(res["settings"]["expected_returns"]["stocks"], digits=0)
+                    + ", and the other columns keep the same holdings.")
         push("")
+        _push_years_ahead(push, rows, labels, "Limit for all your accounts")
     for g in groups:
         if res.get(_table_key(g)):
             _push_group_table(push, res, g)
@@ -913,20 +920,24 @@ def _push_group_table(push, res: dict[str, Any], near: dict[str, Any]) -> None:
     push(f"Each row is the plan worked out again with a different limit for "
          f"{near['label']}; everything else stays the same, {where}. A lower limit keeps "
          f"more of {these} in bonds and cash. The columns \"In stocks\", \"Worst past "
-         f"year\" and \"Loss in that year\" are for {near['label']} alone. \"Expected "
-         f"(mean) gain in one year, all accounts\" is the mean gain of all your accounts "
-         f"together over one year with that row's plan, if the mean yearly return of stocks "
-         f"is {pct(res['settings']['expected_returns']['stocks'], digits=0)} and "
-         f"{_cash_earns(res)}, as in the summary. {_counted(res)}")
+         f"year\" and \"Loss in that year\" are for {near['label']} alone. The columns "
+         f"\"Expected (mean) gain in one year, all accounts\" are the mean gain of all your "
+         f"accounts together over one year with that row's plan, if the mean yearly return of "
+         f"stocks is {_returns_text(rows)} and {_cash_earns(res)}. The plan itself is worked out "
+         f"with {pct(res['settings']['expected_returns']['stocks'], digits=0)}, as in the "
+         f"summary; the other columns keep the same holdings. {_counted(res)}")
     push("")
     # tax due now and the stocks sold come from the taxable accounts: a column
-    # that is the same in every row says nothing about this group's limit
-    same = (len({round(x["tax_now"]) for x in rows}) == 1
-            and len({round(x["taxable_stocks_sold"]) for x in rows}) == 1)
-    push(f"| Limit for {near['label']} | In stocks | Worst past year | Loss in that year | "
-         f"Expected (mean) gain in one year, all accounts |"
+    # that is the same in every row says nothing about this group's limit; the
+    # taxable accounts' own table leaves them out
+    same = not retirement or (len({round(x["tax_now"]) for x in rows}) == 1
+                              and len({round(x["taxable_stocks_sold"]) for x in rows}) == 1)
+    push(f"| Limit for {near['label']} | In stocks | Worst past year | Loss in that year |"
+         + _gain_heads(rows)
          + ("" if same else " Tax due now | Stocks sold in taxable accounts |"))
-    push("|---|---:|---:|---:|---:|" + ("" if same else "---:|---:|"))
+    push("|---|---:|---:|---:|" + "---:|" * len(rows[0]["gains"])
+         + ("" if same else "---:|---:|"))
+    labels = []
     for x in rows:
         g = x["retirement" if retirement else "near"]
         lim = ("none" if x["limit"] is None else _lim(x["limit"]))
@@ -934,11 +945,12 @@ def _push_group_table(push, res: dict[str, Any], near: dict[str, Any]) -> None:
             lim += " (yours)"
         elif x.get("household") and not near["set"]:
             lim += " (same as all accounts)"
+        labels.append(lim)
         year = (f"{pct(g['worst'], True)} ({g['worst_year']})" if g["worst"] is not None
                 else "—")
         loss = None if g["worst"] is None else g["worst"] * g["your_money"]
-        push(f"| {lim} | {pct(g['stocks_share'])} | {year} | {money(loss)} | "
-             f"{money(x['expected_gain'])} |"
+        push(f"| {lim} | {pct(g['stocks_share'])} | {year} | {money(loss)} |"
+             + _gain_cells(x)
              + ("" if same else f" {money(x['tax_now'])} | "
                                 f"{money(x['taxable_stocks_sold'])} |"))
     push("")
@@ -946,7 +958,7 @@ def _push_group_table(push, res: dict[str, Any], near: dict[str, Any]) -> None:
     if near.get("limit") is not None and near.get("limit_used") is not None:
         margin = near["limit"] - near["limit_used"]
     note = _rows_note(margin, rows)
-    if same:
+    if same and retirement:
         note += " " + _same_taxable_text(rows[0])
     key = ("max_loss_in_one_year_retirement_accounts" if retirement
            else "max_loss_in_one_year_taxable_accounts")
@@ -955,6 +967,60 @@ def _push_group_table(push, res: dict[str, Any], near: dict[str, Any]) -> None:
          f"{these} alone"
          + (", and \"same as all accounts\" makes it follow the limit for all your "
             "accounts together" if whole and not retirement else "") + ").")
+    push("")
+    _push_years_ahead(push, rows, labels, f"Limit for {near['label']}")
+
+
+YEARS_AHEAD = (3, 5, 10)
+
+
+def _returns_text(rows: list[dict[str, Any]]) -> str:
+    """'7%, 10% or 13%': the mean yearly returns of stocks the gain columns use."""
+    rs = [pct(g["stocks_return"], digits=0) for g in rows[0]["gains"]]
+    return ", ".join(rs[:-1]) + " or " + rs[-1] if len(rs) > 1 else rs[0]
+
+
+def _gain_heads(rows: list[dict[str, Any]]) -> str:
+    return "".join(f" Expected (mean) gain in one year, all accounts, stocks at "
+                   f"{pct(g['stocks_return'], digits=0)} |" for g in rows[0]["gains"])
+
+
+def _gain_cells(x: dict[str, Any]) -> str:
+    return "".join(f" {money(g['expected_gain'])} |" for g in x["gains"])
+
+
+def _grown(x: dict[str, Any], gain: float, years: int) -> float:
+    """The gain over ``years`` when each year's gain stays invested: the one-year
+    gain's share of the money, earned again every year on the larger amount."""
+    money_now = x["your_money"]
+    return money_now * ((1 + gain / money_now) ** years - 1) if money_now > 0 else 0.0
+
+
+def _push_years_ahead(push, rows: list[dict[str, Any]], labels: list[str], head: str) -> None:
+    """The gain columns of a table of other limits over 3, 5 and 10 years."""
+    yours = next((x for x in rows if x["yours"]), rows[0])
+    first = yours["gains"][0]
+    rate = first["expected_gain"] / yours["your_money"] if yours["your_money"] > 0 else 0.0
+    push("**The same gains over " + _and([str(n) for n in YEARS_AHEAD]) + " years.** "
+         "Each number is the mean gain of all your accounts together over that many years, "
+         "if each year's gain stays invested and the holdings keep the row's mix. Every year "
+         "then earns the same share of the money as the first year, on a larger amount. "
+         f"For example, with your plan and stocks at "
+         f"{pct(first['stocks_return'], digits=0)}, the gain in one year is "
+         f"{money(first['expected_gain'])}, which is {pct(rate)} of your money; over "
+         f"{YEARS_AHEAD[-1]} years it adds up to "
+         f"{money(_grown(yours, first['expected_gain'], YEARS_AHEAD[-1]))}, not "
+         f"{YEARS_AHEAD[-1]} times {money(first['expected_gain'])}. Taxes are counted as in "
+         f"the one-year gain; tax on selling to keep the mix is not counted.")
+    push("")
+    push(f"| {head} | Mean yearly return of stocks |"
+         + "".join(f" Gain over {n} years |" for n in YEARS_AHEAD))
+    push("|---|---:|" + "---:|" * len(YEARS_AHEAD))
+    for x, lim in zip(rows, labels):
+        for i, g in enumerate(x["gains"]):
+            push(f"| {lim if i == 0 else ''} | {pct(g['stocks_return'], digits=0)} |"
+                 + "".join(f" {money(_grown(x, g['expected_gain'], n))} |"
+                           for n in YEARS_AHEAD))
     push("")
 
 

@@ -109,6 +109,8 @@ SPLIT_PENALTY = 0.25        # per dollar outside the band: past this cost the ru
 # near_term_table (schema.Ladder; by default 5% to 20%, 5% to 30% and 1% to 5%).
 # Your own limit and none are added; the taxable table also adds the household's.
 MIN_SALE_VALUE = 1000.0     # a sale must add this much over the 10 years, after its tax
+OTHER_STOCK_RETURNS = (0.10, 0.13)  # the tables of other limits also show the gain
+                                    # at these mean yearly returns of stocks
 
 CORE_FALLBACK = {"us_equity": "SPYM", "intl_equity": "IDEV", "em_equity": "IEMG",
                  "bonds": "AGG", "cash": "SGOV"}
@@ -1773,7 +1775,22 @@ def _alternative(assets: list[Asset], sol: dict[str, Any], s, budget,
             "traded": traded, "taxable_stocks_sold": taxable_stock_sold,
             "near": group_numbers(assets, after, set(nt["accounts"])) if nt else None,
             "retirement": group_numbers(assets, after, set(rt["accounts"])) if rt else None,
+            "gains": gains_at_stock_returns(assets, after, s),
             **summary_numbers(assets, after, s)}
+
+
+def gains_at_stock_returns(assets: list[Asset], after: dict[int, float], s
+                           ) -> list[dict[str, float]]:
+    """The expected gain in one year of the same holdings at your mean yearly return
+    of stocks and at OTHER_STOCK_RETURNS (the holdings stay as planned; only the
+    return of stocks changes)."""
+    mine = s.expected_returns["stocks"]
+    out = []
+    for r in sorted({round(mine, 6), *OTHER_STOCK_RETURNS}):
+        s_r = replace(s, expected_returns={**s.expected_returns, "stocks": r})
+        out.append({"stocks_return": r,
+                    "expected_gain": summary_numbers(assets, after, s_r)["expected_gain"]})
+    return out
 
 
 def _public(t: dict) -> dict:

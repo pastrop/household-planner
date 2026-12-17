@@ -545,6 +545,12 @@ The report goes next to the input file as `household_plan.md` and
   and yours): stocks, the loss in the worst past year in percent and dollars,
   the expected (mean) gain in one year and the tax due now (only with a limit
   for all accounts together);
+- in each table of other limits, the expected (mean) gain in one year with
+  the row's holdings if stocks return 7% (your setting), 10% or 13% a year
+  (`OTHER_STOCK_RETURNS` in planner.py), and below the table the same gains
+  over 3, 5 and 10 years: each year earns the first year's rate again on the
+  larger amount, if each year's gain stays invested and the mix stays as
+  planned (tax on selling to keep the mix isn't counted);
 - the losses of your retirement accounts on their own, and the plan again at
   other limits for them (by default 5% to 30% in steps of 5%, yours and none),
   when they have a limit of their own or the household has none;
@@ -659,6 +665,10 @@ For the same household (fixed data, $869,500 of your money):
 | 15% | 40.2% | −15.0% (2008) | −$130,364 | $45,140 | −$870 |
 | 20% | 52.9% | −20.0% (2008) | −$173,900 | $48,226 | −$870 |
 
+The report's table also has the gain with stocks at 10% and 13% a year
+(for 15%: $55,634 and $66,128), and a second table with the gains over 3, 5
+and 10 years (for 15% and 7%: $142,571, $250,382 and $572,864).
+
 Going from 15% to 10% gives up $3,545 of expected gain a year to lose $43,414
 less in a year like 2008, and costs $5,957 of tax now because the taxable
 account has to sell stocks with gains.
@@ -753,9 +763,10 @@ two limits the IRA's trades are the same whether Brokerage's limit is 1%, 2%,
 
 The report shows each group's losses on its own, and "Other limits for IRA"
 and "Other limits for Brokerage" in place of "Other loss limits". Tax due now
-and the stocks sold come from the taxable accounts, so a group's table leaves
-those two columns out when every row has the same, and says so under the
-table: in this example the IRA's limit never changes Brokerage's trades.
+and the stocks sold come from the taxable accounts. The taxable accounts'
+table leaves those two columns out; the retirement accounts' table leaves them
+out when every row has the same, and says so under the table: in this example
+the IRA's limit never changes Brokerage's trades.
 
 Without a limit for all accounts together, an account under neither group's
 limit has no limit at all (for example an HSA when
