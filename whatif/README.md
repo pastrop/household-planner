@@ -55,7 +55,7 @@ returns. The code is in `risk.py` (`run_risk_profile`).
    path 1,260 and a 10-year path 2,520. The path is made of blocks of 126
    trading days, about 6 months:
    - pick a day at random from the sample, every day equally likely (the
-     last 127 days can't start a block);
+     last 126 days can't start a block);
    - take that day and the next 125 days, in their actual order;
    - repeat until the path is long enough: 2 blocks for 1 year, 10 for 5
      years, 20 for 10 years;
@@ -116,7 +116,7 @@ Each number is the total change over that time, not a yearly rate.
   day, so the order across blocks is lost. A fall longer than 6 months, such
   as October 2007 to March 2009, never appears whole: a path gets a fall that
   long only when bad blocks happen to land next to each other.
-- **The end of the sample.** The last 127 days can't start a block, so the
+- **The end of the sample.** The last 126 days can't start a block, so the
   most recent months appear in fewer paths than older months, and the very
   last day appears in none.
 - **Taxes, trading costs and withdrawals.** The weights are rebalanced every
